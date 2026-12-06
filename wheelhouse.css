@@ -24,3 +24,15 @@
 .vmms-spotify input{display:block;width:100%;min-height:44px}
 .vmms-spotify input[readonly]{cursor:text}
 .vmms-spotify summary{cursor:pointer;padding:.5rem 0}
+
+.vmms-spotify-mini{display:flex;flex-wrap:wrap;align-items:center;gap:.45rem .8rem;margin-top:.85rem;padding:.7rem;border:1px solid currentColor;border-radius:.75rem}
+.vmms-spotify-mini[hidden],.vmms-spotify-mini-controls[hidden]{display:none}
+.vmms-spotify-mini-info{display:grid;min-width:0;gap:.15rem;flex:1 1 11rem;overflow-wrap:anywhere}
+.vmms-spotify-mini-info span{font-size:.9rem}
+.vmms-spotify-mini-controls{display:flex;flex-wrap:wrap;gap:.35rem}
+.vmms-spotify-mini .btn{min-height:44px}
+.vmms-spotify-favorites{display:flex;flex-wrap:wrap;gap:.45rem;margin-block:.6rem}
+.vmms-spotify-favorites[hidden]{display:none}
+.vmms-spotify-mini .vmms-spotify-favorites{flex-basis:100%;margin-block:0}
+.vmms-spotify-favorite{display:inline-flex;gap:.15rem;max-width:100%}
+.vmms-spotify-favorite .btn{overflow-wrap:anywhere;white-space:normal}

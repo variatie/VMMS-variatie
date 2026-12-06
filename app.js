@@ -1,7 +1,7 @@
 
 (() => {
 'use strict';
-const VMMS_BUILD='4.4.7-spotify-premium-20261206';
+const VMMS_BUILD='4.4.8-spotify-startscherm-20261206';
 const STORAGE_KEY='vmms_variatie_data_v1';
 const DRIVE_ENABLED_KEY='vmms_drive_enabled_v1';
 const DRIVE_FILE_ID_KEY='vmms_drive_file_id_v1';
@@ -590,6 +590,7 @@ function unlockVmms(){
     const openDeparture=()=>{if(!document.body.classList.contains('security-locked'))navTo('plotter');};
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',openDeparture,{once:true});else openDeparture();
   }
+  if(location.hash.startsWith('#spotify-favorieten='))navTo('music');
   if(currentView==='assistant')window.VMMS_ASSISTANT_REFRESH?.();
   resetSecurityIdleTimer();
 }
@@ -1432,6 +1433,7 @@ function renderDashboard(){
       <button type="button" class="btn secondary" data-view="victron">Victron<small>Energie en VRM</small></button>
       <button type="button" class="btn secondary" data-view="music">Muziek<small>Spotify-webspeler</small></button>
     </div>
+    <div id="wheelhouseSpotify"></div>
   </section>
   <div class="card today-panel">
     <div class="section-title"><div><span class="meter-label">Vandaag</span><h3>Wat vraagt nu aandacht?</h3></div><div class="section-actions"><button class="btn secondary" data-view="photos">Fotoarchief</button><button class="btn secondary" id="todayReport">PDF-rapport</button><button class="btn" data-view="workorder">Nieuwe werkbon</button></div></div>
@@ -1516,6 +1518,7 @@ function renderDashboard(){
     <div class="section-title"><h3>Kosten per maand · ${year}</h3><button class="btn secondary small" data-view="costs">Kostenoverzicht</button></div>
     <div class="bars">${months.map((m,i)=>`<div class="bar-row"><span>${m}</span><div class="bar-track"><div class="bar" style="width:${monthVals[i]/max*100}%"></div></div><strong class="money">${money(monthVals[i])}</strong></div>`).join('')}</div>
   </div>`;
+  window.VMMS_SPOTIFY?.mountMini($('#wheelhouseSpotify'),()=>navTo('music'));
   $('#wheelhouseWeather').onclick=()=>{const panel=$('#weatherAdvicePanel');panel?.focus({preventScroll:true});panel?.scrollIntoView({block:'start'});};
   $('#todayReport')?.addEventListener('click',generateVmmsReport);$$('[data-object-page]').forEach(b=>b.addEventListener('click',()=>openObjectPage(b.dataset.objectPage)));loadWeatherAdvice();const planHours=num(localStorage.getItem(DAY_PLAN_KEY)||db.settings.dayPlanHours||4);loadSmartDayPlan(planHours);$('#buildDayPlan').onclick=saveDayPlanHours;$('#dayPlanHours').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();saveDayPlanHours()}};
   $$('.quick-meter-save').forEach(button=>{
@@ -2830,9 +2833,12 @@ $('#editDialog').addEventListener('click',e=>{if(e.target===$('#editDialog'))clo
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredPrompt=e;$('#installBtn').hidden=false});
 $('#installBtn').onclick=async()=>{if(deferredPrompt){deferredPrompt.prompt();await deferredPrompt.userChoice;deferredPrompt=null;$('#installBtn').hidden=true}};
 if('serviceWorker' in navigator && location.protocol.startsWith('http')){
-  navigator.serviceWorker.register('service-worker.js?v=4.4.7-spotify-premium-20261206',{updateViaCache:'none'})
+  navigator.serviceWorker.register('service-worker.js?v=4.4.8-spotify-startscherm-20261206',{updateViaCache:'none'})
     .then(registration=>registration.update())
     .catch(()=>{});
 }
+window.addEventListener('hashchange',()=>{
+  if(location.hash.startsWith('#spotify-favorieten=')&&!document.body.classList.contains('security-locked'))navTo('music');
+});
 applyStoredTheme();initializeSecurity();
 })();

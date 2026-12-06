@@ -24,3 +24,13 @@ test('callback removes query before sending its code and rejects invalid state',
     if(count) assert.equal(messages[0].code,search.includes('error') ? null : 'sample');
   }
 });
+
+test('favorite import keeps only unique, named Spotify playlist IDs',()=>{
+  const window={};
+  runInNewContext(js('spotify-premium.js'),{window,URL,document:{currentScript:{src:'https://variatie.github.io/VMMS-variatie/spotify-premium.js'}}});
+  const parse=window.VMMS_SPOTIFY.favoritesInHash,id='1234567890123456789012';
+  const imported=parse('#spotify-favorieten='+encodeURIComponent(JSON.stringify([[' Testlijst ',id],['Herhaling',id],['Geen URL','https://other.invalid'],['',id]])));
+  assert.equal(JSON.stringify(imported),JSON.stringify([['Testlijst',id]]));
+  assert.equal(parse('#spotify-favorieten=%x').length,0);
+  assert.equal(parse('#vertrek=52,6').length,0);
+});

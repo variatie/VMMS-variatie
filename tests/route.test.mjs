@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {gunzipSync} from 'node:zlib';
 import {runInNewContext} from 'node:vm';
 import {delayCounts,estimateTrip} from '../route-time.mjs';
-import {createRouter,normalizeVessel,routeWith} from '../route-engine.mjs';
+import {createRouter,normalizeVessel,routeWith,wadPreview} from '../route-engine.mjs';
 import {readOwnAis,signalKEndpoint,MAX_AIS_AGE} from '../ais-source.mjs';
 import proj4 from '../vendor/proj4/proj4.js';
 
@@ -74,7 +74,30 @@ test('Leeuwarden naar Harlingen: geen route door de Zuiderstadsgracht of een sti
   assert.ok(result.lengthM>35000&&result.lengthM<38000);
   assert.throws(()=>routeWith(router,proj4,publicStart,testStart,{airDraught:3.8}),/geen korte route|Geen aaneengesloten/);
   assert.throws(()=>routeWith(router,proj4,publicStart,testStart,{beam:5.12,airDraught:3.8}),/breedte van 5,05 m/);
-  assert.throws(()=>routeWith(router,proj4,publicStart,[53.35934,5.21749],{}),/Plan Leeuwarden–Harlingen apart/);
+  const west=[53.35934,5.21749];
+  const approach=routeWith(router,proj4,publicStart,west,{});
+  assert.ok(approach.lengthM>69000&&approach.lengthM<75000);
+  assert.deepEqual(approach.sections.map(s=>s.onWad),[false,true]);
+  assert.ok(!approach.sectionIds.some(id=>[40187336,40187435].includes(id)));
+  assert.throws(()=>routeWith(router,proj4,publicStart,west,{airDraught:3.8}),/opgegeven maten/);
+  assert.throws(()=>routeWith(router,proj4,publicStart,west,{beam:5.12,airDraught:3.8}),/breedte van 5,05 m/);
+});
+test('Wad-schets volgt de geregistreerde route via de Slenk in beide richtingen',()=>{
+  const west=[53.35934,5.21749];
+  const route=routeWith(router,proj4,testStart,west,{airDraught:3.8});
+  const reverse=routeWith(router,proj4,west,testStart,{airDraught:3.8});
+  assert.ok(Math.abs(route.lengthM-reverse.lengthM)<0.1);
+  assert.ok(route.wadM>35000&&route.wadM<38000);
+  assert.ok([30984494,30984493,30986390].every(id=>route.sectionIds.includes(id)));
+  assert.ok(!route.sectionIds.some(id=>[7069276,30984455,40187610].includes(id)));
+  assert.ok(Math.abs(route.sections.reduce((sum,p)=>sum+p.lengthM,0)-route.lengthM)<0.01);
+  assert.deepEqual(route.sections[0].coordinates.at(-1),route.sections[1].coordinates[0]);
+  assert.throws(()=>routeWith(router,proj4,testStart,west,{beam:5.12}),/opgegeven maten/);
+  assert.throws(()=>routeWith(router,proj4,testStart,[53.38,5.15],{}),/haven van West-Terschelling|geregistreerde vaarweg/);
+  const preview=wadPreview(router,proj4);
+  assert.equal(preview.preview,true);
+  assert.equal(preview.dimensionCount,0);
+  assert.equal(preview.wadM,preview.lengthM);
 });
 test('vaartijd telt varen, openen, schutten en extra wachten op',()=>{
   assert.deepEqual(estimateTrip({distance:'36',speed:'8',bridges:'5',bridgeMinutes:'10',locks:'1',lockMinutes:'25',extra:'15'}),

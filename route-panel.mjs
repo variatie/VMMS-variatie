@@ -1,4 +1,5 @@
-import {DATA_DATE,isDutchPoint,normalizeVessel,routeWith,loadRouter} from './route-engine.mjs';
+import {destinationPresets} from './route-destinations.mjs';
+import {DATA_DATE,isDutchPoint,normalizeVessel,routeWith,wadPreview,loadRouter} from './route-engine.mjs';
 import {estimateTrip} from './route-time.mjs';
 import {MAX_AIS_AGE,signalKEndpoint,readOwnAis} from './ais-source.mjs';
 
@@ -45,7 +46,13 @@ function mount(root,map){
       <button type="button" class="btn" data-calculate>Bereken routeschets</button>
       <button type="button" class="btn secondary" data-clear-route>Wis route</button>
     </div>
+    <details>
+      <summary>Waddenzee: Harlingen ↔ West-Terschelling</summary>
+      <p>De routeschets gebruikt de geregistreerde geulen via de Slenk. Deze losse schets begint buitengaats bij Harlingen en controleert geen scheepsmaten. Gebruik haar niet als vaarinstructie.</p>
+      <button type="button" class="btn secondary" data-wad-preview>Toon losse Wad-schets</button>
+    </details>
     <p data-route-result role="status"></p>
+    <p data-wad-note hidden>Oranje stippellijn: Wad-schets via de Slenk. VMMS controleert geen actuele diepte, betonning, stremmingen, getij of stroming. Controleer je actuele Waddenkaart in OpenCPN en <a href="https://www.vaarweginformatie.nl/" target="_blank" rel="noopener noreferrer">Vaarweginformatie</a>. <a href="https://waddenzee.nl/publish/pages/319/rapport_duurzame_vaargeuldimensies_waddenzee.pdf#page=16" target="_blank" rel="noopener noreferrer">Bron vaargeulen</a>.</p>
     <details open><summary>Vaartijd schatten</summary>
       <p>Na een routeschets vult VMMS afstand en geschatte aantallen in. Zonder route kun je ze ook zelf invullen. Tel alleen de bruggen mee die je moet laten openen.</p>
       <form data-eta>
@@ -115,6 +122,7 @@ function mount(root,map){
     el('save-start').disabled=!manual;
   }
   function invalidate(clearText=true){
+    el('wad-note').hidden=true;
     serial++;
     line?.remove();line=null;
     for(const key of etaFields)if(etaAuto[key]!==undefined&&eta.elements[key].value===etaAuto[key])eta.elements[key].value='';
@@ -191,8 +199,21 @@ function mount(root,map){
     const query=event.currentTarget.elements.place.value.trim();
     const target=el('place-results');
     pendingSearch?.abort();
-    const request=new AbortController();pendingSearch=request;
     const local=++searchSerial;
+    const presets=destinationPresets(query);
+    if(presets.length){
+      target.replaceChildren();
+      for(const {label,point} of presets){
+        const option=document.createElement('button');option.type='button';option.className='btn secondary';option.textContent=label;
+        option.onclick=()=>{
+          destination=point;mode='';invalidate();displayMarkers();map.setView(destination,16);
+          target.textContent='Bestemming: '+label+'. Punt op de vaarweg, geen ligplaats of bevestiging van doorvaart.';
+        };
+        target.append(option);
+      }
+      return;
+    }
+    const request=new AbortController();pendingSearch=request;
     const timeout=setTimeout(()=>request.abort(),6000);
     target.textContent='Plaatsen zoeken…';
     try{
@@ -205,16 +226,36 @@ function mount(root,map){
         if(!m||typeof row.weergavenaam!=='string')continue;
         const point=[Number(m[2]),Number(m[1])];
         if(!cover.contains(point))continue;
-        const option=document.createElement('button');option.type='button';option.className='btn secondary';option.textContent=row.weergavenaam;
+        const option=document.createElement('button');option.type='button';option.className='btn secondary';option.textContent=row.weergavenaam+' · toon op kaart';
         option.onclick=()=>{
-          destination=point;mode='end';invalidate();displayMarkers();map.setView(destination,16);
-          target.textContent='Controleer het punt en tik zo nodig in het water bij je bestemming.';
+          destination=null;mode='end';invalidate();displayMarkers();map.setView(point,16);
+          target.textContent='Dit is een plaats- of adrespunt, geen vaarpunt. Tik op de kaart in het water bij je bestemming.';
         };
         target.append(option);
       }
       if(!target.children.length)target.textContent='Geen bestemming gevonden. Kies een punt op de kaart.';
     }catch{if(alive&&local===searchSerial)target.textContent='Zoeken lukt nu niet. Kies een punt op de kaart.';}
     finally{clearTimeout(timeout);}
+  };
+  const showLine=route=>{
+    line=L.featureGroup(route.sections.map(part=>L.polyline(part.coordinates,{color:part.onWad?'#bc520f':'#832ff1',weight:5,dashArray:part.onWad?'3 9':'10 8'}))).addTo(map);
+    map.fitBounds(line.getBounds(),{padding:[24,24],maxZoom:17});
+    el('wad-note').hidden=!route.wadM;
+  };
+  const kilometres=m=>(m/1000).toLocaleString('nl-NL',{maximumFractionDigits:1});
+  el('wad-preview').onclick=async()=>{
+    mode=''; invalidate(); displayMarkers();
+    const job=serial;
+    el('wad-preview').disabled=true;
+    result.textContent='Waddenzeeschets laden…';
+    try{
+      const router=await loadRouter();
+      if(!alive||job!==serial)return;
+      const preview=wadPreview(router,window.proj4);
+      showLine(preview);
+      result.textContent='Losse Wad-schets Harlingen – West-Terschelling: '+kilometres(preview.lengthM)+' km via de Slenk. Zonder maatcontrole; geen route vanaf je gekozen vertrekpunt.';
+    }catch(error){if(alive&&job===serial)result.textContent=error.message||'Waddenzeeschets niet beschikbaar.';}
+    finally{if(alive)el('wad-preview').disabled=false;}
   };
   el('calculate').onclick=async()=>{
     mode='';displayMarkers();
@@ -231,14 +272,13 @@ function mount(root,map){
       if(!alive||job!==serial)return;
       if(origin.value==='live'&&!live()){result.textContent='De actuele positie is weggevallen. Probeer opnieuw of kies vertrek handmatig.';return;}
       const route=routeWith(router,window.proj4,start.point,end,vessel);
-      line=L.polyline(route.coordinates,{color:'#832ff1',weight:5,dashArray:'10 8'}).addTo(map);
-      map.fitBounds(line.getBounds(),{padding:[24,24],maxZoom:17});
+      showLine(route);
       etaAuto={distance:(route.lengthM/1000).toFixed(2),bridges:String(route.delay.bridges),locks:String(route.delay.locks)};
       for(const key of etaFields)eta.elements[key].value=etaAuto[key];
       etaStatus.textContent='Voorstel uit kaartdata: '+etaAuto.bridges+' beweegbare bruggen buiten sluizen en '+etaAuto.locks+' sluizen. Pas de aantallen aan op je planning.';
 
-      result.textContent='Routeschets: '+(route.lengthM/1000).toLocaleString('nl-NL',{maximumFractionDigits:1})+
-        ' km. In deze data: '+route.bridges+' brug(gen), '+route.locks+' sluis/sluizen. Afstand van gekozen punten tot de vaarlijn: '+
+      result.textContent='Routeschets: '+kilometres(route.lengthM)+(route.wadM?' km totaal, waarvan '+kilometres(route.wadM)+' km Wad via de Slenk':'')+
+        (route.wadM?'.':' km.')+' In deze data: '+route.bridges+' brug(gen), '+route.locks+' sluis/sluizen. Afstand van gekozen punten tot de vaarlijn: '+
         route.offsets.map(n=>Math.round(n)+' m').join(' / ')+'. Vertrek: '+start.label+'. '+
         (route.dimensionCount?route.dimensionCount+' ingevulde maat/maten gefilterd met kaartdata; controleer ontbrekende maten en onbekende grenzen zelf.':'Scheepsmaten niet gecontroleerd.');
     }catch(error){if(alive&&job===serial)result.textContent=error.message||'Routeschets niet beschikbaar.';}
