@@ -1,7 +1,7 @@
 
 (() => {
 'use strict';
-const VMMS_BUILD='4.4.2-assistent-20261206';
+const VMMS_BUILD='4.4.3-stuurhut-20261206';
 const STORAGE_KEY='vmms_variatie_data_v1';
 const DRIVE_ENABLED_KEY='vmms_drive_enabled_v1';
 const DRIVE_FILE_ID_KEY='vmms_drive_file_id_v1';
@@ -29,7 +29,8 @@ const LAST_SUMMARY_NOTIFY_KEY='vmms_last_summary_notify_v1';
 const DRIVE_PHOTO_CACHE=new Map();
 const LIBRARY_PHOTO_CACHE=new Map();
 let libraryPhotoObserver=null;
-const titles={dashboard:'Vandaag',assistant:'Assistent',ship:'Scheepsgegevens',workorder:'Nieuwe werkbon',objects:'Objecten',objectdetail:'Object',maintenance:'Onderhoud',inspections:'Inspecties',paintplan:'Verfplan',ballast:'Ballastplanner',logbook:'Logboek',projects:'Projecten',restoration:'Restauratie',victron:'Victron',costs:'Kosten',parts:'Restauratie-inkoop',documents:'Documenten',settings:'Instellingen',manuals:'Handleidingen',photos:"Foto\'s",inspiration:'Inspiratie'};
+let photoIndexRepair=null,photoIndexRepairStatus='';
+const titles={dashboard:'Vandaag',plotter:'Kaartplotter',music:'Muziek',assistant:'Assistent',ship:'Scheepsgegevens',workorder:'Nieuwe werkbon',objects:'Objecten',objectdetail:'Object',maintenance:'Onderhoud',inspections:'Inspecties',paintplan:'Verfplan',ballast:'Ballastplanner',logbook:'Logboek',projects:'Projecten',restoration:'Restauratie',victron:'Victron',costs:'Kosten',parts:'Restauratie-inkoop',documents:'Documenten',settings:'Instellingen',manuals:'Handleidingen',photos:"Foto\'s",inspiration:'Inspiratie'};
 let db=loadData(), currentView='dashboard', deferredPrompt=null;
 let driveTokenClient=null, driveAccessToken='', driveFileId=localStorage.getItem(DRIVE_FILE_ID_KEY)||'';
 let driveConnected=false, driveSyncing=false, driveSyncTimer=null, driveLastError='';
@@ -382,15 +383,66 @@ async function importVmmsPhotoPack(file){
     refreshPhotoViews();renderSettings();toast(`${uploaded} foto’s naar Google Drive geüpload.`);
   }catch(error){if(progress)progress.textContent=error.message;toast(error.message||'Foto-import mislukt.');console.error(error)}
 }
-async function relinkPhotoLibraryFromDrive(){
-  if(!driveConnected||!driveAccessToken){toast('Verbind eerst met Google Drive.');return}
-  try{
-    const q=encodeURIComponent("appProperties has { key='vmmsType' and value='photo-library' } and trashed=false");
-    const response=await driveFetch(DRIVE_API+`/files?spaces=appDataFolder&pageSize=1000&fields=files(id,name,mimeType,size,modifiedTime,appProperties)&q=${q}`);const result=await response.json();let linked=0;
-    for(const file of result.files||[]){const id=file.appProperties?.photoId,item=photoLibraryItem(id);if(item&&!item.driveFileId){item.driveFileId=file.id;item.mimeType=file.mimeType;item.size=num(file.size);item.uploadedAt=file.modifiedTime;linked++}}
-    if(linked){saveData();await uploadDriveDatabase()}refreshPhotoViews();renderSettings();toast(`${linked} fotoverwijzingen hersteld.`);
-  }catch(error){toast(error.message||'Foto-index herstellen mislukt.')}
+function updatePhotoIndexUi(message=photoIndexRepairStatus){
+  photoIndexRepairStatus=message;
+  const stats=photoLibraryStats();
+  $$('[data-drive-photo-count]').forEach(element=>element.textContent=stats.drive+'/'+stats.total);
+  $$('[data-drive-photo-label]').forEach(element=>{
+    if(element.dataset.drivePhotoLabel==='count')element.classList.toggle('goed',stats.drive===stats.total);
+    if(element.dataset.drivePhotoLabel!=='count')element.textContent=photoLibraryItem(element.dataset.drivePhotoLabel)?.driveFileId?'Origineel in Google Drive':'Nog niet gekoppeld';
+  });
+  $$('[data-drive-photo-index-status]').forEach(element=>element.textContent=message);
+  const retry=$('#relinkPhotoLibrary');
+  if(retry)retry.disabled=!driveConnected||!driveAccessToken||Boolean(photoIndexRepair);
 }
+
+function relinkPhotoLibraryFromDrive({automatic=false}={}){
+  if(photoIndexRepair)return photoIndexRepair;
+  if(!driveConnected||!driveAccessToken){
+    if(!automatic)toast('Verbind eerst met Google Drive.');
+    return Promise.resolve();
+  }
+  const token=driveAccessToken,dataset=db;
+  const isCurrent=()=>token===driveAccessToken && dataset===db && driveConnected && !document.body.classList.contains('security-locked');
+  photoIndexRepair=Promise.resolve().then(async ()=>{
+    if(automatic&&photoLibraryItems().every(item=>item.driveFileId)){updatePhotoIndexUi('Alle bekende fotoverwijzingen zijn al ingevuld.');return}
+    const helper=window.VMMS_DRIVE_PHOTO_INDEX;
+    const files=await helper.listFiles(DRIVE_API,(url)=>{
+      if(!isCurrent())throw new Error('Drive is niet meer verbonden.');
+      return driveFetch(url);
+    });
+    if(!isCurrent())return;
+    const result=helper.repair(photoLibraryItems(),files);
+    if(result.linked){
+      const photoLibrary={...db.photoLibrary,items:result.items};
+      // Cache repaired references locally. A reconciliation never needs an
+      // extra full-database upload solely on behalf of this photo repair.
+      localStorage.setItem(STORAGE_KEY,JSON.stringify({...db,photoLibrary}));
+      db.photoLibrary=photoLibrary;
+    }
+    let message=result.linked===1?'1 foto opnieuw gekoppeld.':result.linked>1?result.linked+' foto’s opnieuw gekoppeld.':'Geen nieuwe fotoverwijzingen gevonden.';
+    if(result.missing)message+=' Nog niet gekoppeld: '+result.missing+'.';
+    if(result.ambiguous)message+=' Bij meerdere mogelijke bestanden is niets aangepast.';
+    updatePhotoIndexUi(message);
+    if(result.linked||!automatic)toast(message);
+  }).catch(error=>{
+    if(!isCurrent()){
+      if(!driveAccessToken&&photoIndexRepairStatus==='Drive-fotoarchief controleren…')updatePhotoIndexUi('Verbind Google Drive opnieuw om het fotoarchief te controleren.');
+      return;
+    }
+    const message='Foto-index niet hersteld. Probeer opnieuw via Instellingen → Drive-fotoarchief.';
+    updatePhotoIndexUi(message);
+    if(!automatic)toast(message);
+    console.warn('Drive-foto-index:',error);
+  }).finally(()=>{
+    photoIndexRepair=null;
+    if(isCurrent())refreshPhotoViews();
+    updatePhotoIndexUi();
+  });
+  updatePhotoIndexUi('Drive-fotoarchief controleren…');
+  return photoIndexRepair;
+}
+
 async function uploadNewInspirationPhoto(file,fields){
   if(!driveConnected||!driveAccessToken)throw new Error('Verbind eerst met Google Drive.');
   const id=uid('PHT-CUSTOM-');const blob=file;const title=fields.title||file.name||'Inspiratiefoto';
@@ -472,6 +524,7 @@ async function googleLoginUnlock(){
   try{
     await requestDriveAccessToken('consent');unlockVmms();
     const file=driveFileId?{id:driveFileId}:await findDriveFile();await reconcileWithDrive(file||await findDriveFile());
+    relinkPhotoLibraryFromDrive({automatic:true});
     toast('Ingelogd met Google en Drive verbonden');
   }catch(error){securityMessage(error.message||'Google-inloggen is mislukt.');}
   finally{if(button){button.disabled=false;button.textContent='G Inloggen met Google'}}
@@ -541,6 +594,7 @@ function unlockVmms(){
 function lockVmms(message=''){
   clearTimeout(securityIdleTimer);
   clearTimeout(driveSyncTimer);
+  window.VMMS_PLOTTER?.unmount();
   sessionStorage.removeItem(SECURITY_SESSION_KEY);
   sessionStorage.removeItem('vmms_assistant_history_v1');
   $('#view-assistant')?.replaceChildren();
@@ -813,7 +867,7 @@ async function connectGoogleDrive(prompt='consent'){
       try{await downloadDriveDatabase(driveFileId)}catch{driveFileId='';localStorage.removeItem(DRIVE_FILE_ID_KEY)}
     }
     await reconcileWithDrive(driveFileId?{id:driveFileId}:await findDriveFile());
-    refreshPhotoViews();
+    relinkPhotoLibraryFromDrive({automatic:true});
   }catch(error){
     driveLastError=error.message||String(error);
     setDriveUi('error',driveLastError);
@@ -842,10 +896,12 @@ function disconnectGoogleDrive(){
   }
   driveAccessToken='';driveConnected=false;
   localStorage.removeItem(DRIVE_ENABLED_KEY);
+  updatePhotoIndexUi('Verbind Google Drive om het archief te controleren.');
   setDriveUi('disconnected','Alleen lokaal opgeslagen');
   toast('Google Drive is losgekoppeld.');
 }
 async function tryRestoreDriveSession(){
+  if(driveConnected&&driveAccessToken)return;
   if(localStorage.getItem(DRIVE_ENABLED_KEY)!=='1'){setDriveUi('disconnected','Alleen lokaal opgeslagen');return}
   setDriveUi('syncing','Google Drive-sessie herstellen…');
   await connectGoogleDrive('');
@@ -896,17 +952,18 @@ function maintenanceStats(){
   return {rows,counts,health:valid?Math.round(counts.Goed/valid*100):0};
 }
 function navTo(view){
+  if(view!=='plotter')window.VMMS_PLOTTER?.unmount();
   currentView=view;
   $$('.view').forEach(v=>v.classList.toggle('active',v.id==='view-'+view));
   $$('[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===view));
-  const moreViews=['assistant','ship','photos','paintplan','restoration','manuals','projects','victron','costs','parts','documents','inspections','settings'];
+  const moreViews=['plotter','music','assistant','ship','photos','paintplan','restoration','manuals','projects','victron','costs','parts','documents','inspections','settings'];
   $('#mobileMoreBtn')?.classList.toggle('active',moreViews.includes(view));
   $('#pageTitle').textContent=titles[view]||view;
   renderView(view);
   window.scrollTo({top:0,behavior:'smooth'});
 }
 function renderView(v){
-  ({dashboard:renderDashboard,ship:renderShip,workorder:renderWorkOrder,objects:renderObjects,objectdetail:renderObjectDetail,maintenance:renderMaintenance,inspections:renderInspections,paintplan:renderPaintPlan,ballast:renderBallastTool,manuals:renderManuals,photos:renderPhotos,inspiration:renderInspiration,logbook:renderLogbook,projects:renderProjects,restoration:renderRestoration,victron:renderVictron,costs:renderCosts,parts:renderParts,documents:renderDocuments,settings:renderSettings}[v]||(()=>{}))();
+  ({dashboard:renderDashboard,plotter:()=>window.VMMS_PLOTTER?.mount($('#view-plotter')),music:renderMusic,ship:renderShip,workorder:renderWorkOrder,objects:renderObjects,objectdetail:renderObjectDetail,maintenance:renderMaintenance,inspections:renderInspections,paintplan:renderPaintPlan,ballast:renderBallastTool,manuals:renderManuals,photos:renderPhotos,inspiration:renderInspiration,logbook:renderLogbook,projects:renderProjects,restoration:renderRestoration,victron:renderVictron,costs:renderCosts,parts:renderParts,documents:renderDocuments,settings:renderSettings}[v]||(()=>{}))();
   setTimeout(()=>hydratePhotoImages($('#view-'+v)||document),0);
 }
 
@@ -1330,6 +1387,13 @@ async function loadSmartDayPlan(hours){
 }
 function saveDayPlanHours(){const hours=Math.max(.5,num($('#dayPlanHours')?.value)||4);localStorage.setItem(DAY_PLAN_KEY,String(hours));db.settings.dayPlanHours=hours;saveData();loadSmartDayPlan(hours)}
 
+function renderMusic(){
+  $('#view-music').innerHTML=`<section class="card"><h3>Spotify in de stuurhut</h3>
+    <p>Open de officiële Spotify-webspeler in een apart venster of tabblad. VMMS blijft open voor onderhoud en kaarten.</p>
+    <a class="btn" href="https://open.spotify.com/" target="_blank" rel="noopener noreferrer">Open Spotify</a>
+    <p class="muted">Voor de Spotify-webspeler heb je internet nodig. Als Firefox om beveiligde inhoud vraagt, zie <a href="https://support.spotify.com/article/web-player-help/" target="_blank" rel="noopener noreferrer">Spotify-hulp</a>.</p></section>`;
+}
+
 function renderDashboard(){
   const {rows,counts,health}=maintenanceStats();
   const year=new Date().getFullYear();
@@ -1354,6 +1418,16 @@ function renderDashboard(){
   const mainEngine=quickMeterObject('OBJ0001','DAF 575');
   const generator=quickMeterObject('OBJ0013','Generator');
   $('#view-dashboard').innerHTML=`
+  <section class="card vmms-launchpad" aria-label="Stuurhut">
+    <div class="section-title"><h3>Stuurhut Variatie</h3></div>
+    <div class="vmms-launch-grid">
+      <button type="button" class="btn" data-view="plotter">Varen<small>Kaart en browserlocatie</small></button>
+      <button type="button" class="btn secondary" id="wheelhouseWeather">Weer<small>Verwachting en klusadvies</small></button>
+      <button type="button" class="btn secondary" data-view="maintenance">Onderhoud<small>Open taken en onderhoudsplan</small></button>
+      <button type="button" class="btn secondary" data-view="victron">Victron<small>Energie en VRM</small></button>
+      <button type="button" class="btn secondary" data-view="music">Muziek<small>Spotify-webspeler</small></button>
+    </div>
+  </section>
   <div class="card today-panel">
     <div class="section-title"><div><span class="meter-label">Vandaag</span><h3>Wat vraagt nu aandacht?</h3></div><div class="section-actions"><button class="btn secondary" data-view="photos">Fotoarchief</button><button class="btn secondary" id="todayReport">PDF-rapport</button><button class="btn" data-view="workorder">Nieuwe werkbon</button></div></div>
     <div class="today-grid">
@@ -1362,7 +1436,7 @@ function renderDashboard(){
       <div class="today-column"><b>Certificaten</b>${expiringCerts.length?expiringCerts.slice(0,5).map(c=>`<div class="today-item static"><strong>${esc(c.name)}</strong><small>${dateNL(c.expiryDate)}</small></div>`).join(''):'<div class="empty">Geen certificaten binnen 90 dagen.</div>'}<button class="btn secondary small" data-view="documents">Open documenten</button></div>
     </div>
   </div>
-  <div id="weatherAdvicePanel" class="card weather-panel">
+  <div id="weatherAdvicePanel" class="card weather-panel" tabindex="-1">
     <div class="weather-loading"><span>🌦️</span><div><b>Weer en klusadvies laden…</b><small>Locatie: ${esc(db.settings.weatherLocationName||'Leeuwarden')}</small></div></div>
   </div>
   <div class="card smart-day-plan" style="margin-bottom:16px">
@@ -1437,6 +1511,7 @@ function renderDashboard(){
     <div class="section-title"><h3>Kosten per maand · ${year}</h3><button class="btn secondary small" data-view="costs">Kostenoverzicht</button></div>
     <div class="bars">${months.map((m,i)=>`<div class="bar-row"><span>${m}</span><div class="bar-track"><div class="bar" style="width:${monthVals[i]/max*100}%"></div></div><strong class="money">${money(monthVals[i])}</strong></div>`).join('')}</div>
   </div>`;
+  $('#wheelhouseWeather').onclick=()=>{const panel=$('#weatherAdvicePanel');panel?.focus({preventScroll:true});panel?.scrollIntoView({block:'start'});};
   $('#todayReport')?.addEventListener('click',generateVmmsReport);$$('[data-object-page]').forEach(b=>b.addEventListener('click',()=>openObjectPage(b.dataset.objectPage)));loadWeatherAdvice();const planHours=num(localStorage.getItem(DAY_PLAN_KEY)||db.settings.dayPlanHours||4);loadSmartDayPlan(planHours);$('#buildDayPlan').onclick=saveDayPlanHours;$('#dayPlanHours').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();saveDayPlanHours()}};
   $$('.quick-meter-save').forEach(button=>{
     button.addEventListener('click',()=>saveQuickMeter(button.dataset.object,button.dataset.input));
@@ -1645,11 +1720,11 @@ function renderPhotos(){
   const current=VARIATIE_PHOTOS.filter(p=>p.group==='current');
   const historic=VARIATIE_PHOTOS.filter(p=>p.group==='historic');
   const stats=photoLibraryStats();
-  const makeGrid=(items)=>`<div class="photo-grid">${items.map((p,i)=>`<article class="photo-card"><button class="photo-thumb" data-photo-id="${esc(p.photoId)}" data-title="${esc(p.title)}" data-caption="${esc(p.caption)}">${photoImgHtml(p.photoId,p.title)}</button><div class="photo-meta"><span class="meter-label">${esc(p.title)}</span><p>${esc(p.caption)}</p><small>${photoLibraryItem(p.photoId)?.driveFileId?'Origineel in Google Drive':'Nog niet naar Drive geïmporteerd'}</small></div></article>`).join('')}</div>`;
+  const makeGrid=(items)=>`<div class="photo-grid">${items.map((p,i)=>`<article class="photo-card"><button class="photo-thumb" data-photo-id="${esc(p.photoId)}" data-title="${esc(p.title)}" data-caption="${esc(p.caption)}">${photoImgHtml(p.photoId,p.title)}</button><div class="photo-meta"><span class="meter-label">${esc(p.title)}</span><p>${esc(p.caption)}</p><small data-drive-photo-label="${esc(p.photoId)}">${photoLibraryItem(p.photoId)?.driveFileId?'Origineel in Google Drive':'Nog niet gekoppeld'}</small></div></article>`).join('')}</div>`;
   $('#view-photos').innerHTML=`
   <div class="card photos-hero">
     ${photoImgHtml('PHT-CUR-001','Variatie hoofdbeeld')}
-    <div><span class="meter-label">Drive-fotoarchief</span><h3>Variatie door de jaren heen</h3><p>De grote originele bestanden staan in Google Drive. VMMS bewaart alleen lichte voorbeelden en koppelingen.</p><div class="photo-legend"><span><b>${current.length}</b> huidige foto’s</span><span><b>${historic.length}</b> historische foto’s</span><span><b>${stats.drive}/${stats.total}</b> in Drive</span></div></div>
+    <div><span class="meter-label">Drive-fotoarchief</span><h3>Variatie door de jaren heen</h3><p>De grote originele bestanden staan in Google Drive. VMMS bewaart alleen lichte voorbeelden en koppelingen.</p><div class="photo-legend"><span><b>${current.length}</b> huidige foto’s</span><span><b>${historic.length}</b> historische foto’s</span><span><b data-drive-photo-count>${stats.drive}/${stats.total}</b> in Drive</span></div><p data-drive-photo-index-status role="status">${esc(photoIndexRepairStatus)}</p></div>
   </div>
   <div class="card" style="margin-top:16px"><div class="section-title"><h3>Huidige foto’s</h3></div>${makeGrid(current)}</div>
   <div class="card" style="margin-top:16px"><div class="section-title"><h3>Historische foto’s</h3></div>${makeGrid(historic)}</div>`;
@@ -2585,12 +2660,13 @@ function renderSettings(){
   </div>
 
   <div class="card photo-drive-manager" style="margin-top:16px">
-    <div class="section-title"><div><h3>Drive-fotoarchief</h3><small>Grote originelen uit GitHub houden en veilig in de verborgen Drive-appmap bewaren.</small></div><span class="status ${photoLibraryStats().drive===photoLibraryStats().total?'goed':'binnenkort'}">${photoLibraryStats().drive}/${photoLibraryStats().total} in Drive</span></div>
+    <div class="section-title"><div><h3>Drive-fotoarchief</h3><small>Grote originelen uit GitHub houden en veilig in de verborgen Drive-appmap bewaren.</small></div><span class="status ${photoLibraryStats().drive===photoLibraryStats().total?'goed':'binnenkort'}"><b data-drive-photo-count>${photoLibraryStats().drive}/${photoLibraryStats().total}</b> in Drive</span></div>
     <div class="photo-drive-actions">
       <label class="btn" style="text-align:center">Foto-importpakket kiezen<input id="importPhotoPack" type="file" accept=".vmmsphotos,application/json" hidden></label>
-      <button class="btn secondary" id="relinkPhotoLibrary" ${driveConnected?'':'disabled'}>Drive-index herstellen</button>
+      <button class="btn secondary" type="button" id="relinkPhotoLibrary" ${driveConnected&&!photoIndexRepair?'':'disabled'}>Drive-index herstellen</button>
       <button class="btn secondary" id="openPhotoArchive" type="button">Open fotoarchief</button>
     </div>
+    <p class="drive-help" data-drive-photo-index-status role="status">${esc(photoIndexRepairStatus||'Na het verbinden zoekt VMMS vanzelf naar ontbrekende koppelingen.')}</p>
     <p id="photoImportProgress" class="drive-help">Download het aparte <b>VMMS 4.1 Foto-importpakket</b>, verbind Drive en kies het bestand hier één keer. Daarna kunnen de grote foto’s uit GitHub worden verwijderd.</p>
   </div>
 
@@ -2629,7 +2705,7 @@ function renderSettings(){
   $('#loadDrive').onclick=async()=>{if(!driveAccessToken){toast('Verbind eerst met Google Drive.');return}try{setDriveUi('syncing','Drive-versie laden…');if(!driveFileId)await findDriveFile();if(!driveFileId)throw new Error('Er is nog geen Drive-bestand.');const remote=await downloadDriveDatabase(driveFileId);if(confirm('De lokale gegevens vervangen door de versie uit Google Drive?')){db=remote;localStorage.setItem(STORAGE_KEY,JSON.stringify(db));localStorage.setItem(DRIVE_DIRTY_KEY,'0');localStorage.setItem(DRIVE_LAST_SYNC_KEY,new Date().toISOString());renderSettings();toast('Drive-versie geladen.')}}catch(error){setDriveUi('error',error.message);toast(error.message)}};
   $('#disconnectDrive').onclick=()=>{disconnectGoogleDrive();renderSettings()};
   $('#refreshSystemCheck').onclick=()=>renderSettings();$('#clearAppCache').onclick=clearVmmsCaches;$('#driveBackupManager').onclick=openDriveBackupManager;
-  $('#importPhotoPack').onchange=event=>{const file=event.target.files?.[0];if(file)importVmmsPhotoPack(file)};$('#relinkPhotoLibrary').onclick=relinkPhotoLibraryFromDrive;$('#openPhotoArchive').onclick=()=>navTo('photos');
+  $('#importPhotoPack').onchange=event=>{const file=event.target.files?.[0];if(file)importVmmsPhotoPack(file)};$('#relinkPhotoLibrary').onclick=()=>relinkPhotoLibraryFromDrive();$('#openPhotoArchive').onclick=()=>navTo('photos');
   $('#createRestorePoint').onclick=()=>{createLocalRestorePoint('Handmatig herstelpunt');renderSettings();toast('Herstelpunt opgeslagen')};
   $('#themeLight').onclick=()=>{setTheme('light');renderSettings();};
   $('#themeDark').onclick=()=>{setTheme('dark');renderSettings();};
@@ -2653,6 +2729,8 @@ function renderSettings(){
 function openMobileMoreMenu(){
   openDialog('Meer',`
     <div class="mobile-more-grid">
+      <button class="mobile-more-item" data-view="plotter"><b>⌖</b><span>Kaartplotter</span><small>Online overzicht van vaarwegen</small></button>
+      <button class="mobile-more-item" data-view="music"><b>♪</b><span>Muziek</span><small>Spotify-webspeler</small></button>
       <button class="mobile-more-item" data-view="inspections"><b>◉</b><span>Inspecties</span><small>Schade, foto’s en voor-na vergelijking</small></button>
       <button class="mobile-more-item" data-view="settings"><b>⚙</b><span>Instellingen</span><small>Systeemcontrole, Drive, donker thema en back-up</small></button>
       <button class="mobile-more-item" data-view="ship"><b>⚓</b><span>Scheepsgegevens</span><small>Technische gegevens van Variatie</small></button>
@@ -2741,7 +2819,7 @@ $('#editDialog').addEventListener('click',e=>{if(e.target===$('#editDialog'))clo
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredPrompt=e;$('#installBtn').hidden=false});
 $('#installBtn').onclick=async()=>{if(deferredPrompt){deferredPrompt.prompt();await deferredPrompt.userChoice;deferredPrompt=null;$('#installBtn').hidden=true}};
 if('serviceWorker' in navigator && location.protocol.startsWith('http')){
-  navigator.serviceWorker.register('service-worker.js?v=4.4.2-assistent-20261206',{updateViaCache:'none'})
+  navigator.serviceWorker.register('service-worker.js?v=4.4.3-stuurhut-20261206',{updateViaCache:'none'})
     .then(registration=>registration.update())
     .catch(()=>{});
 }
