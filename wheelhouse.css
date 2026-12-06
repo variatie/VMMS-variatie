@@ -49,3 +49,34 @@
 .weather-vaarweer .wheelhouse-links{display:flex;flex-wrap:wrap;gap:.5rem}
 .weather-vaarweer-card summary::after{content:'▾';margin-inline-start:auto}
 .weather-vaarweer-card[open] summary::after{content:'▴'}
+
+.vmms-agenda,.vmms-agenda details{min-width:0}
+.vmms-agenda details{padding:.75rem 0;border-top:1px solid currentColor}
+.vmms-agenda summary{cursor:pointer;font-weight:650;padding:.3rem 0}
+.agenda-month,.agenda-actions,.agenda-legend{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;margin:.6rem 0}
+.agenda-month b{min-width:7rem;text-align:center;text-transform:capitalize}
+.agenda-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:.22rem}
+.agenda-weekday{text-align:center;font-size:.8rem}
+.agenda-date{display:grid;justify-items:center;align-content:center;gap:.2rem;min-height:44px;min-width:0;font:inherit;color:inherit;background:transparent;border:1px solid currentColor;border-radius:.4rem;padding:.2rem;cursor:pointer}
+.agenda-date.outside{opacity:.55}
+.agenda-date.today{font-weight:750}
+.agenda-date[aria-pressed=true]{outline:2px solid currentColor;outline-offset:-3px}
+.agenda-dots{display:flex;flex-wrap:wrap;justify-content:center;gap:2px}
+.agenda-dots i,.agenda-legend span::before{display:inline-block;width:6px;height:6px;border-radius:100%;background:var(--agenda-category);content:''}
+.agenda-legend span::before{margin-inline-end:.28rem}
+.agenda-legend span{font-size:.88rem}
+.agenda-dots .maintenance,.agenda-event.maintenance,.agenda-legend .maintenance{--agenda-category:#e09920}
+.agenda-dots .voyage,.agenda-event.voyage,.agenda-legend .voyage{--agenda-category:#4fa7de}
+.agenda-dots .private,.agenda-event.private,.agenda-legend .private{--agenda-category:#b481f1}
+.agenda-dots .other,.agenda-event.other,.agenda-legend .other{--agenda-category:#818f9b}
+.agenda-dots .google,.agenda-event.google,.agenda-legend .google{--agenda-category:#4cb97c}
+.agenda-list{list-style:none;padding:0;display:grid;gap:.5rem}
+.agenda-event{display:flex;justify-content:space-between;align-items:center;gap:.5rem;border-inline-start:4px solid var(--agenda-category);padding:.45rem;overflow-wrap:anywhere}
+.agenda-event-body{display:grid;min-width:0;gap:.2rem}
+.agenda-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(13rem,100%),1fr));gap:.6rem;align-items:start}
+.agenda-form label{display:grid;min-width:0;gap:.15rem}
+.agenda-form :is(input,select,textarea),.vmms-agenda [data-agenda-google-select]{width:100%;min-height:44px}
+.agenda-form .agenda-actions{align-self:end}
+.vmms-homey-form{display:flex;align-items:end;gap:.45rem;flex-wrap:wrap;margin:1rem 0}
+.vmms-homey-form label{display:grid;min-width:0;gap:.15rem;flex:0 1 22rem}
+.vmms-homey-form input,.vmms-homey-form button{min-height:44px}

@@ -1,7 +1,7 @@
 
 (() => {
 'use strict';
-const VMMS_BUILD='4.4.11-eigen-scheepsalbum-20261206';
+const VMMS_BUILD='4.4.12-agenda-20261206';
 const STORAGE_KEY='vmms_variatie_data_v1';
 const DRIVE_ENABLED_KEY='vmms_drive_enabled_v1';
 const DRIVE_FILE_ID_KEY='vmms_drive_file_id_v1';
@@ -28,7 +28,7 @@ const DRIVE_PHOTO_CACHE=new Map();
 const LIBRARY_PHOTO_CACHE=new Map();
 let libraryPhotoObserver=null;
 let photoIndexRepair=null,photoIndexRepairStatus='';
-const titles={dashboard:'Vandaag',plotter:'Kaartplotter',music:'Muziek',assistant:'Jarvis',ship:'Scheepsgegevens',workorder:'Nieuwe werkbon',objects:'Objecten',objectdetail:'Object',maintenance:'Onderhoud',inspections:'Inspecties',paintplan:'Verfplan',ballast:'Ballastplanner',logbook:'Logboek',projects:'Projecten',restoration:'Restauratie',victron:'Victron',costs:'Kosten',parts:'Restauratie-inkoop',documents:'Documenten',settings:'Instellingen',manuals:'Handleidingen',photos:"Foto\'s",inspiration:'Inspiratie'};
+const titles={dashboard:'Vandaag',plotter:'Kaartplotter',music:'Muziek',agenda:'Agenda',homey:'Homey',assistant:'Jarvis',ship:'Scheepsgegevens',workorder:'Nieuwe werkbon',objects:'Objecten',objectdetail:'Object',maintenance:'Onderhoud',inspections:'Inspecties',paintplan:'Verfplan',ballast:'Ballastplanner',logbook:'Logboek',projects:'Projecten',restoration:'Restauratie',victron:'Victron',costs:'Kosten',parts:'Restauratie-inkoop',documents:'Documenten',settings:'Instellingen',manuals:'Handleidingen',photos:"Foto\'s",inspiration:'Inspiratie'};
 let db=loadData(), currentView='dashboard', deferredPrompt=null;
 let driveTokenClient=null, driveAccessToken='', driveFileId=localStorage.getItem(DRIVE_FILE_ID_KEY)||'';
 let driveConnected=false, driveSyncing=false, driveSyncTimer=null, driveLastError='';
@@ -692,6 +692,8 @@ function lockVmms(message=''){
   clearTimeout(driveSyncTimer);
   window.VMMS_PLOTTER?.unmount();
   window.VMMS_COMPACT_MUSIC?.reset();
+  window.VMMS_AGENDA?.disconnect();
+  window.VMMS_HOMEY_LOCAL?.stop({forget:true});
   window.VMMS_VICTRON_LOCAL?.stop({forget:true});
   sessionStorage.removeItem(SECURITY_SESSION_KEY);
   sessionStorage.removeItem('vmms_assistant_history_v1');
@@ -1057,17 +1059,18 @@ function maintenanceStats(){
 function navTo(view){
   if(view!=='plotter')window.VMMS_PLOTTER?.unmount();
   if(view!=='victron')window.VMMS_VICTRON_LOCAL?.stop();
+  if(view!=='homey')window.VMMS_HOMEY_LOCAL?.stop();
   currentView=view;
   $$('.view').forEach(v=>v.classList.toggle('active',v.id==='view-'+view));
   $$('[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===view));
-  const moreViews=['plotter','music','assistant','ship','photos','paintplan','restoration','manuals','projects','victron','costs','parts','documents','inspections','settings'];
+  const moreViews=['plotter','music','agenda','homey','assistant','ship','photos','paintplan','restoration','manuals','projects','victron','costs','parts','documents','inspections','settings'];
   $('#mobileMoreBtn')?.classList.toggle('active',moreViews.includes(view));
   $('#pageTitle').textContent=titles[view]||view;
   renderView(view);
   window.scrollTo({top:0,behavior:'smooth'});
 }
 function renderView(v){
-  ({dashboard:renderDashboard,plotter:()=>window.VMMS_PLOTTER?.mount($('#view-plotter')),music:renderMusic,assistant:()=>window.VMMS_ASSISTANT_REFRESH?.(),ship:renderShip,workorder:renderWorkOrder,objects:renderObjects,objectdetail:renderObjectDetail,maintenance:renderMaintenance,inspections:renderInspections,paintplan:renderPaintPlan,ballast:renderBallastTool,manuals:renderManuals,photos:renderPhotos,inspiration:renderInspiration,logbook:renderLogbook,projects:renderProjects,restoration:renderRestoration,victron:renderVictron,costs:renderCosts,parts:renderParts,documents:renderDocuments,settings:renderSettings}[v]||(()=>{}))();
+  ({dashboard:renderDashboard,plotter:()=>window.VMMS_PLOTTER?.mount($('#view-plotter')),music:renderMusic,agenda:renderAgenda,homey:()=>window.VMMS_HOMEY_LOCAL?.mount($('#view-homey')),assistant:()=>window.VMMS_ASSISTANT_REFRESH?.(),ship:renderShip,workorder:renderWorkOrder,objects:renderObjects,objectdetail:renderObjectDetail,maintenance:renderMaintenance,inspections:renderInspections,paintplan:renderPaintPlan,ballast:renderBallastTool,manuals:renderManuals,photos:renderPhotos,inspiration:renderInspiration,logbook:renderLogbook,projects:renderProjects,restoration:renderRestoration,victron:renderVictron,costs:renderCosts,parts:renderParts,documents:renderDocuments,settings:renderSettings}[v]||(()=>{}))();
   setTimeout(()=>hydratePhotoImages($('#view-'+v)||document),0);
 }
 
@@ -1521,6 +1524,19 @@ async function loadSmartDayPlan(hours){
 function saveDayPlanHours(){const hours=Math.max(.5,num($('#dayPlanHours')?.value)||4);localStorage.setItem(DAY_PLAN_KEY,String(hours));db.settings.dayPlanHours=hours;saveData();loadSmartDayPlan(hours)}
 
 function renderMusic(){window.VMMS_COMPACT_MUSIC?.mount($('#view-music'));}
+function calendarMaintenance(){
+  return db.maintenance.flatMap(task=>{
+    const obj=objectById(task.objectId);
+    if(!obj||!objectVisible(obj))return [];
+    const state=maintenanceState(task);
+    if(!state.nextDate)return [];
+    return [{id:'maintenance:'+task.id,title:[obj.name,task.task].filter(Boolean).join(' · '),
+      date:state.nextDate,endDate:'',time:'',note:'',category:'maintenance',status:state.status}];
+  });
+}
+const calendarBridge={maintenance:calendarMaintenance};
+function renderAgenda(){window.VMMS_AGENDA?.mount($('#view-agenda'),calendarBridge);}
+
 
 function renderDashboard(){
   const {rows,counts,health}=maintenanceStats();
@@ -1553,10 +1569,16 @@ function renderDashboard(){
       <button type="button" class="btn secondary" id="wheelhouseWeather">Weer<small>Verwachting en klusadvies</small></button>
       <button type="button" class="btn secondary" data-view="maintenance">Onderhoud<small>Open taken en onderhoudsplan</small></button>
       <button type="button" class="btn secondary" data-view="victron">Victron<small>Energie en VRM</small></button>
+      <button type="button" class="btn secondary" data-view="homey">Homey<small>Temperatuur en licht</small></button>
       <button type="button" class="btn secondary" data-view="music">Muziek<small>Spotify-webspeler</small></button>
       <button type="button" class="btn secondary" data-view="assistant">Jarvis<small>Vraag iets over de Variatie</small></button>
     </div>
     <div id="wheelhouseSpotify"></div>
+  </section>
+  <section class="card" id="wheelhouseHomey" aria-label="Homey aan boord"></section>
+  <section class="card">
+    <div class="section-title"><h3>Binnenkort in de agenda</h3><button class="btn secondary" type="button" data-view="agenda">Open Agenda</button></div>
+    <div id="wheelhouseAgenda"></div>
   </section>
   <div class="card today-panel">
     <div class="section-title"><div><span class="meter-label">Vandaag</span><h3>Wat vraagt nu aandacht?</h3></div><div class="section-actions"><button class="btn secondary" data-view="photos">Fotoarchief</button><button class="btn secondary" id="todayReport">PDF-rapport</button><button class="btn" data-view="workorder">Nieuwe werkbon</button></div></div>
@@ -1642,6 +1664,8 @@ function renderDashboard(){
     <div class="bars">${months.map((m,i)=>`<div class="bar-row"><span>${m}</span><div class="bar-track"><div class="bar" style="width:${monthVals[i]/max*100}%"></div></div><strong class="money">${money(monthVals[i])}</strong></div>`).join('')}</div>
   </div>`;
   window.VMMS_SPOTIFY?.mountMini($('#wheelhouseSpotify'),()=>navTo('music'));
+  window.VMMS_AGENDA?.mountUpcoming($('#wheelhouseAgenda'),calendarBridge);
+  window.VMMS_HOMEY_LOCAL?.mountDashboard($('#wheelhouseHomey'),()=>navTo('homey'));
   $('#wheelhouseWeather').onclick=()=>{const panel=$('#weatherAdvicePanel');panel?.focus({preventScroll:true});panel?.scrollIntoView({block:'start'});};
   $('#todayReport')?.addEventListener('click',generateVmmsReport);$$('[data-object-page]').forEach(b=>b.addEventListener('click',()=>openObjectPage(b.dataset.objectPage)));loadWeatherAdvice();const planHours=num(localStorage.getItem(DAY_PLAN_KEY)||db.settings.dayPlanHours||4);loadSmartDayPlan(planHours);$('#buildDayPlan').onclick=saveDayPlanHours;$('#dayPlanHours').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();saveDayPlanHours()}};
   $$('.quick-meter-save').forEach(button=>{
@@ -2866,6 +2890,7 @@ function openMobileMoreMenu(){
     <div class="mobile-more-grid">
       <button class="mobile-more-item" data-view="plotter"><b>⌖</b><span>Kaartplotter</span><small>Online overzicht van vaarwegen</small></button>
       <button class="mobile-more-item" data-view="music"><b>♪</b><span>Muziek</span><small>Spotify-webspeler</small></button>
+      <button class="mobile-more-item" data-view="agenda"><b>▦</b><span>Agenda</span><small>Onderhoud, varen en afspraken</small></button>
       <button class="mobile-more-item" data-view="inspections"><b>◉</b><span>Inspecties</span><small>Schade, foto’s en voor-na vergelijking</small></button>
       <button class="mobile-more-item" data-view="settings"><b>⚙</b><span>Instellingen</span><small>Systeemcontrole, Drive, donker thema en back-up</small></button>
       <button class="mobile-more-item" data-view="ship"><b>⚓</b><span>Scheepsgegevens</span><small>Technische gegevens van Variatie</small></button>
@@ -2877,6 +2902,7 @@ function openMobileMoreMenu(){
       <button class="mobile-more-item" data-view="projects"><b>◈</b><span>Projecten</span><small>Voortgang en planning</small></button>
       <button class="mobile-more-item" data-view="ballast"><b>▰</b><span>Ballastplanner</span><small>Trim, inzinking en ballastzones</small></button>
       <button class="mobile-more-item" data-view="victron"><b>⌁</b><span>Victron</span><small>VRM en energiesysteem</small></button>
+      <button class="mobile-more-item" data-view="homey"><b>⌂</b><span>Homey</span><small>Temperatuur en lampstatus</small></button>
       <button class="mobile-more-item" data-view="costs"><b>€</b><span>Kosten</span><small>Overzichten en rapportage</small></button>
       <button class="mobile-more-item" data-view="parts"><b>♻</b><span>Restauratie-inkoop</span><small>Tweedehands zoeken en vergelijken</small></button>
       <button class="mobile-more-item" data-view="documents"><b>▤</b><span>Documenten</span><small>Certificaten en bestanden</small></button>
@@ -2962,7 +2988,7 @@ $('#editDialog').addEventListener('click',e=>{if(e.target===$('#editDialog'))clo
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredPrompt=e;$('#installBtn').hidden=false});
 $('#installBtn').onclick=async()=>{if(deferredPrompt){deferredPrompt.prompt();await deferredPrompt.userChoice;deferredPrompt=null;$('#installBtn').hidden=true}};
 if('serviceWorker' in navigator && location.protocol.startsWith('http')){
-  navigator.serviceWorker.register('service-worker.js?v=4.4.11-eigen-scheepsalbum-20261206',{updateViaCache:'none'})
+  navigator.serviceWorker.register('service-worker.js?v=4.4.12-agenda-20261206',{updateViaCache:'none'})
     .then(registration=>registration.update())
     .catch(()=>{});
 }
