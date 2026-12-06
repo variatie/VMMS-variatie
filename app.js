@@ -1,7 +1,7 @@
 
 (() => {
 'use strict';
-const VMMS_BUILD='4.4.12-agenda-20261206';
+const VMMS_BUILD='4.4.13-ais-kaartlagen-20261206';
 const STORAGE_KEY='vmms_variatie_data_v1';
 const DRIVE_ENABLED_KEY='vmms_drive_enabled_v1';
 const DRIVE_FILE_ID_KEY='vmms_drive_file_id_v1';
@@ -1186,6 +1186,38 @@ function saveQuickMeter(objectId,inputId){
 }
 
 
+window.VMMS_ROUTE_SHIP={read:()=>{
+  if(document.body.classList.contains('security-locked'))return {};
+  return {dimensions:db.ship?.dimensions,navigationDimensions:{...db.ship?.navigationDimensions}};
+}};
+function renderNavigationDimensions(){
+  const tool=window.VMMS_ROUTE_PROFILE_TOOLS, form=$('#navStandardForm');
+  if(!tool||!form)return;
+  const {saved,reference}=tool.readNavigationProfile(db.ship||{});
+  const names={length:'Lengte',beam:'Breedte',draught:'Diepgang',airDraught:'Hoogte boven water'};
+  for(const [key,label] of Object.entries(names)){
+    const field=form.elements.namedItem(key);
+    if(Number.isFinite(saved[key]))field.value=String(saved[key]).replace('.',',');
+    if(Number.isFinite(reference[key]))field.placeholder=String(reference[key]).replace('.',',')+' (advertentie)';
+    field.setAttribute('aria-label',label+' (m)');
+  }
+  form.onsubmit=event=>{
+    event.preventDefault();
+    const status=form.querySelector('p[role=status]');
+    try{
+      const dims=tool.normalizeVessel(Object.fromEntries(Object.keys(names).map(key=>[key,form.elements.namedItem(key).value])));
+      if(Object.keys(dims).length&&!form.elements.confirmed.checked){
+        status.textContent='Bevestig alleen maten die je zelf hebt gecontroleerd.';return;
+      }
+      const previous=db.ship?.navigationDimensions;
+      db.ship=db.ship||{};
+      db.ship.navigationDimensions=dims;
+      try{saveData();}catch(e){if(previous===undefined)delete db.ship.navigationDimensions;else db.ship.navigationDimensions=previous;throw e;}
+      form.elements.confirmed.checked=false;
+      status.textContent=Object.keys(dims).length?'Standaardmaten opgeslagen. De routeplanner vult ze voortaan in.':'Standaardmaten gewist. Niet ingevulde maten worden niet gecontroleerd.';
+    }catch(error){status.textContent=error.message||'Standaardmaten konden niet worden opgeslagen.';}
+  };
+}
 function renderShip(){
   const ship=db.ship||{};
   const specs=ship.specifications||VARIATIE_LISTING_SPECS;
@@ -1200,6 +1232,17 @@ function renderShip(){
     <div><span class="meter-label">Schip</span><h3>${esc(ship.name||'Variatie')}</h3><p>${esc(ship.type||'Steilsteven')} · bouwjaar ${esc(ship.year||1925)}</p><div class="hero-photo-actions"><button class="btn small" data-view="photos">Open fotogalerij</button></div></div>
     <div class="ship-facts"><div><span>Afmetingen</span><b>${esc(ship.dimensions||'27,4 × 5,12 × 1,00 m')}</b></div><div><span>Werf</span><b>${esc(ship.yard||'Peters Scheepsbouw')}</b></div><div><span>Waterverplaatsing</span><b>${esc(ship.displacement||'67 m³')}</b></div></div>
   </div>
+  <section class="card">
+    <div class="section-title"><h3>Standaardmaten voor Varen</h3></div>
+    <p>Vul alleen de actuele meters in die je hebt gecontroleerd. De advertentiematen hierboven zijn een referentie, geen meting. Meet de hoogte vanaf de actuele waterlijn tot het hoogste punt in je vaarstand, ook antennes en andere uitstekende delen. Laat onbekende maten leeg.</p>
+    <form class="vmms-route-dims" id="navStandardForm">
+      <label>Lengte (m)<input name="length" inputmode="decimal"></label>
+      <label>Breedte (m)<input name="beam" inputmode="decimal"></label>
+      <label>Diepgang (m)<input name="draught" inputmode="decimal"></label>
+      <label>Hoogte boven water (m)<input name="airDraught" inputmode="decimal"></label>
+      <div class="vmms-nav-confirm"><label><input type="checkbox" name="confirmed"> Ik heb de ingevulde maten gecontroleerd</label><button class="btn" type="submit">Bewaar standaardmaten</button><p role="status"></p></div>
+    </form>
+  </section>
   <div class="card ship-photo-preview">
     ${photoImgHtml('PHT-CUR-001','Variatie op open water')}
     <div><span class="meter-label">Fotovoorbeeld</span><h3>Fotogalerij Variatie</h3><p>Huidige en historische foto's van het schip zijn nu onderdeel van VMMS. Handig voor documentatie, restauratie en referentie.</p><button class="btn" data-view="photos">Bekijk alle foto's</button></div>
@@ -1209,6 +1252,7 @@ function renderShip(){
       <dl>${(specs[key]||[]).map(([label,value])=>`<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
     </div>`).join('')}
   </div>`;
+  renderNavigationDimensions();
 }
 
 
@@ -2988,7 +3032,7 @@ $('#editDialog').addEventListener('click',e=>{if(e.target===$('#editDialog'))clo
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredPrompt=e;$('#installBtn').hidden=false});
 $('#installBtn').onclick=async()=>{if(deferredPrompt){deferredPrompt.prompt();await deferredPrompt.userChoice;deferredPrompt=null;$('#installBtn').hidden=true}};
 if('serviceWorker' in navigator && location.protocol.startsWith('http')){
-  navigator.serviceWorker.register('service-worker.js?v=4.4.12-agenda-20261206',{updateViaCache:'none'})
+  navigator.serviceWorker.register('service-worker.js?v=4.4.13-ais-kaartlagen-20261206',{updateViaCache:'none'})
     .then(registration=>registration.update())
     .catch(()=>{});
 }

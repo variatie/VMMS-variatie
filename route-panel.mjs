@@ -1,3 +1,6 @@
+import {readNavigationProfile} from './navigation-profile.mjs';
+import {KAART_OBJECTEN} from './kaart-objecten.mjs';
+import {fetchAisTargets} from './ais-targets.mjs';
 import {destinationPresets} from './route-destinations.mjs';
 import {DATA_DATE,isDutchPoint,normalizeVessel,routeWith,wadPreview,loadRouter} from './route-engine.mjs';
 import {estimateTrip} from './route-time.mjs';
@@ -40,7 +43,12 @@ function mount(root,map){
         <label>Diepgang (m) <input data-draught inputmode="decimal"></label>
         <label>Hoogte boven water (m) <input data-air-draught inputmode="decimal"></label>
       </div>
-      <small>Vul de maten in die je kent, bijvoorbeeld alleen hoogte boven water. Onbekende maten, grenzen, stremmingen, waterstanden en bedieningstijden zijn hiermee niet gecontroleerd.</small>
+      <div class="vmms-plotter-actions"><button type="button" class="btn secondary" data-use-ship-profile>Herstel maten van de Variatie</button>
+        <button type="button" class="btn secondary" data-use-reference hidden>Neem advertentiematen voorlopig over</button>
+        <button type="button" class="btn secondary" data-view="ship">Bewerk standaardmaten</button>
+      </div>
+      <p data-measure-status role="status"></p>
+      <small>Alleen ter voorbereiding. Pas de maten aan voor deze tocht als belading of de stand van het mastje verandert. Een leeg veld wordt niet gecontroleerd.</small>
     </details>
     <div class="vmms-plotter-actions">
       <button type="button" class="btn" data-calculate>Bereken routeschets</button>
@@ -72,10 +80,10 @@ function mount(root,map){
     </details>
     <small>Alleen ter voorbereiding. Vaarwegnet: FIS/Rijkswaterstaat, momentopname ${DATA_DATE}. Lees de actuele brug- en sluisinformatie en gebruik OpenCPN voor navigatie.</small>
     <details><summary>Scheeps-AIS verbinden via Signal K</summary>
-      <p>Gebruik het lokale Signal K-adres (bijv. http://localhost:3000) en de exacte bronnaam van de eigen AIS-positie in de Signal K Data Browser ($source). De verbinding is alleen-lezen. Staat de AIS uit, of is er geen verse eigen positie, dan wordt dat hieronder gemeld.</p>
+      <p>Gebruik het lokale Signal K-adres (bijv. http://localhost:3000) voor de AIS-kaartlaag. Vul ook de exacte bronnaam uit de Signal K Data Browser ($source) in als je jouw eigen schip als vertrekpunt wilt gebruiken. Alles wordt alleen gelezen.</p>
       <form class="vmms-route-dims" data-ais-form>
         <label>Lokale Signal K-server <input name="server" type="url" required placeholder="http://localhost:3000"></label>
-        <label>Bronnaam eigen AIS <input name="source" required maxlength="100" placeholder="Bronnaam uit Signal K"></label>
+        <label>Bronnaam eigen AIS (optioneel) <input name="source" maxlength="100" placeholder="Bronnaam uit Signal K"></label>
         <button type="submit" class="btn secondary">Gebruik deze AIS-bron</button>
         <button type="button" class="btn secondary" data-disconnect-ais>Wis AIS-koppeling</button>
       </form>
@@ -103,8 +111,84 @@ function mount(root,map){
   let startMarker=null,endMarker=null,line=null;
   if(privateStart){origin.value='manual';map.setView(privateStart,16);}
   else if(manual)origin.value='manual';
+  const dimensions={length:el('length'),beam:el('beam'),draught:el('draught'),airDraught:el('air-draught')};
+  function showDimensions(values,mode,clear){
+    const missing=[];
+    for(const [key,field] of Object.entries(dimensions)){
+      field.value=Number.isFinite(values[key])?String(values[key]).replace('.',','):'';
+      if(!field.value)missing.push({length:'lengte',beam:'breedte',draught:'diepgang',airDraught:'hoogte'}[key]);
+    }
+    const note={saved:'Standaardmaten uit Scheepsgegevens.',reference:'Advertentiematen voor een voorlopige schets; nog niet bevestigd.',empty:'Nog geen bevestigde standaardmaten. Je kunt ze hier voor deze tocht invullen.'};
+    el('measure-status').textContent=note[mode]+(missing.length?' Niet ingevuld: '+missing.join(', ')+'.':'');
+    if(clear)invalidate();
+  }
+  function applyShipDefaults(clear=false){
+    const profile=readNavigationProfile(window.VMMS_ROUTE_SHIP?.read?.());
+    const present=Object.keys(profile.saved).length>0;
+    el('use-reference').hidden=!Object.keys(profile.reference).length;
+    el('use-reference').onclick=()=>showDimensions(profile.reference,'reference',true);
+    showDimensions(profile.saved,present?'saved':'empty',clear);
+  }
+  el('use-ship-profile').onclick=()=>applyShipDefaults(true);
+  for(const field of Object.values(dimensions))field.oninput=()=>{
+    el('measure-status').textContent='Maten tijdelijk aangepast. Dit wijzigt je Scheepsgegevens niet.';
+    invalidate();
+  };
+  applyShipDefaults();
   const aisForm=el('ais-form'), aisStatus=el('ais-status');
-  const validConfig=cfg=>cfg&&typeof cfg.server==='string'&&typeof cfg.source==='string'&&cfg.source.trim()&&signalKEndpoint(cfg.server);
+  const validServer=cfg=>cfg&&typeof cfg.server==='string'&&signalKEndpoint(cfg.server);
+  const validConfig=cfg=>validServer(cfg)&&typeof cfg.source==='string'&&cfg.source.trim();
+  const targetsToggle=root.querySelector('[data-ais-targets]');
+  const targetsStatus=root.querySelector('[data-ais-target-status]');
+  const targetLayer=L.layerGroup().addTo(map);
+  const targetMarkers=new Map();
+  function clearTargets(){targetLayer.clearLayers();targetMarkers.clear();}
+  let targetTimer,targetJob,targetVersion=0;
+  function stopTargets(){
+    targetVersion++;clearTimeout(targetTimer);targetJob?.abort();targetJob=null;
+    clearTargets();
+  }
+  function restartTargets(){
+    stopTargets();
+    if(!targetsStatus||!targetsToggle?.checked){if(targetsStatus)targetsStatus.textContent='';return;}
+    if(!validServer(aisConfig)){targetsStatus.textContent='Stel hieronder eerst je lokale Signal K-server in.';return;}
+    const ver=targetVersion,cfg=aisConfig;
+    const pollTargets=async()=>{
+      if(!alive||targetVersion!==ver||!targetsToggle.checked)return;
+      const controller=new AbortController();targetJob=controller;
+      const deadline=setTimeout(()=>controller.abort(),4500);
+      try{
+        const list=await fetchAisTargets(cfg.server,{signal:controller.signal});
+        if(!alive||targetVersion!==ver)return;
+        const onChart=list.filter(x=>isDutchPoint([x.latitude,x.longitude]));
+        const currentIds=new Set(onChart.map(x=>x.id));
+        for(const [id,entry] of targetMarkers)if(!currentIds.has(id)){targetLayer.removeLayer(entry.marker);targetMarkers.delete(id);}
+        for(const target of onChart){
+          const point=[target.latitude,target.longitude];
+          let entry=targetMarkers.get(target.id);
+          if(!entry){
+            const marker=L.circleMarker(point,{radius:6,color:'#fff',weight:2,fillColor:'#906024',fillOpacity:1,interactive:true,bubblingMouseEvents:false});
+            const label=document.createElement('span'),popup=document.createElement('div'),title=document.createElement('b'),update=document.createElement('p');
+            popup.append(title,update);
+            marker.bindTooltip(label);marker.bindPopup(popup);targetLayer.addLayer(marker);
+            entry={marker,label,title,update};targetMarkers.set(target.id,entry);
+          }else entry.marker.setLatLng(point);
+          entry.label.textContent=target.name;entry.title.textContent=target.name;
+          entry.update.textContent='Laatste AIS-bericht: '+new Date(target.timestamp).toLocaleTimeString('nl-NL');
+        }
+        targetsStatus.textContent=onChart.length?onChart.length+(onChart.length===1?' recent AIS-doel':' recente AIS-doelen')+' op de kaart.':'Geen recente AIS-doelen op de overzichtskaart. Dat betekent niet dat het water vrij is.';
+      }catch{
+        if(!alive||targetVersion!==ver)return;
+        clearTargets();targetsStatus.textContent='AIS-doelen niet beschikbaar. Controleer je lokale Signal K-verbinding en of Signal K je eigen schip herkent.';
+      }finally{
+        clearTimeout(deadline);
+        if(alive&&targetVersion===ver){targetJob=null;targetTimer=setTimeout(pollTargets,5500);}
+      }
+    };
+    targetsStatus.textContent='Andere AIS-schepen opvragen via je lokale Signal K-server…';
+    pollTargets();
+  }
+  if(targetsToggle)targetsToggle.onchange=restartTargets;
   const live=()=>{
     if(ais&&Date.now()-ais.timestamp<MAX_AIS_AGE)return {point:ais.point,label:'eigen AIS'};
     if(browser&&Date.now()-browser.timestamp<20000)return {point:browser.point,label:'browserlocatie'};
@@ -152,7 +236,7 @@ function mount(root,map){
   root.addEventListener('vmms-browser-fix',fromBrowser);
   function restartAIS(){
     clearTimeout(aisTimer);aisJob?.abort();aisJob=null;ais=null;displayMarkers();
-    if(!validConfig(aisConfig)){aisStatus.textContent='AIS niet ingesteld.';return;}
+    if(!validConfig(aisConfig)){aisStatus.textContent=validServer(aisConfig)?'Signal K ingesteld. Voor je eigen positie kun je een bron invullen.':'AIS niet ingesteld.';return;}
     aisStatus.textContent='Lokale AIS-positie opvragen…';
     const cfg=aisConfig;
     const poll=async()=>{
@@ -184,16 +268,16 @@ function mount(root,map){
     };
     poll();
   }
-  if(validConfig(aisConfig)){
-    aisForm.elements.server.value=aisConfig.server;aisForm.elements.source.value=aisConfig.source;restartAIS();
+  if(validServer(aisConfig)){
+    aisForm.elements.server.value=aisConfig.server;aisForm.elements.source.value=aisConfig.source||'';restartAIS();restartTargets();
   }
   aisForm.onsubmit=event=>{
     event.preventDefault();
     const next={server:aisForm.elements.server.value.trim(),source:aisForm.elements.source.value.trim()};
-    if(!validConfig(next)){aisStatus.textContent='Gebruik localhost, of een lokaal HTTPS-adres van Signal K; vul ook de eigen AIS-bronnaam in.';return;}
-    aisConfig=next;save(AIS,next);restartAIS();
+    if(!validServer(next)){aisStatus.textContent='Gebruik localhost, of een lokaal HTTPS-adres van Signal K.';return;}
+    aisConfig=next;save(AIS,next);restartAIS();restartTargets();
   };
-  el('disconnect-ais').onclick=()=>{aisConfig=null;save(AIS,null);aisForm.reset();restartAIS();};
+  el('disconnect-ais').onclick=()=>{aisConfig=null;save(AIS,null);aisForm.reset();restartAIS();restartTargets();};
   el('place-search').onsubmit=async event=>{
     event.preventDefault();
     const query=event.currentTarget.elements.place.value.trim();
@@ -292,8 +376,10 @@ function mount(root,map){
   displayMarkers();
   return ()=>{
     delete root.vmmsRouteCenter;
-    alive=false;clearTimeout(aisTimer);aisJob?.abort();pendingSearch?.abort();
+    alive=false;clearTimeout(aisTimer);aisJob?.abort();pendingSearch?.abort();stopTargets();targetLayer.remove();
     root.removeEventListener('vmms-browser-fix',fromBrowser);map.off('click',picked);
   };
 }
 window.VMMS_ROUTE_PANEL={mount};
+window.VMMS_MAP_OBJECTS=KAART_OBJECTEN;
+window.VMMS_ROUTE_PROFILE_TOOLS={readNavigationProfile,normalizeVessel};
