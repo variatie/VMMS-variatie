@@ -263,9 +263,9 @@
   function photoWorkflow(query, searchQuery) {
     // Match the request, not the equipment words injected by fuzzy search.
     const normalized = normalize(query);
-    const photo = /\b(?:foto(?:s|archief|galerij)?|(?:inspiratie|voor|na|tijdens|scheeps)foto(?:s)?|afbeelding(?:en)?|plaatje(?:s)?|screenshot(?:s)?)\b/;
+    const photo = /\b(?:foto(?:s|archief|galerij)?|(?:inspiratie|voor|na|tijdens|scheeps|kerst|vakantie|boot|klus)foto(?:s)?|afbeelding(?:en)?|plaatje(?:s)?|screenshot(?:s)?)\b/;
     const upload = /\b(?:upload\w*|geupload\w*|toevoeg\w*|invoeg\w*|import\w*|plaats(?:en|t)?|public\w*|opsla\w*|(?:neer)?zet(?:ten)?|delen|koppel\w*|voeg(?:en|t)? .*?toe)\b/;
-    const archive = /\b(?:fotoarchief|fotogalerij|foto importpakket|vmmsphotos)\b/;
+    const archive = /\b(?:fotoarchief|fotogalerij|fotoalbum|album variatie|foto importpakket|vmmsphotos)\b/;
     const finding = /\b(?:waar|vind\w*|bekijk\w*|zien|open\w*|terugvind\w*)\b/;
     const followUp = /^(?:en )?(?:(?:hoe|waar) (?:kan|kun|moet) (?:ik|je) (?:die|ze|deze|dat|dit)|(?:hoe|waar) voeg ik (?:die|ze|deze)|(?:kan|kun) (?:ik|je) (?:die|ze|deze))\b/.test(normalized);
     const text = photo.test(normalized) || archive.test(normalized)
@@ -274,7 +274,7 @@
         ? normalize(searchQuery)
         : '';
     if (!text || (!upload.test(text) && !(archive.test(text) && finding.test(text)))) return '';
-    if (/\b(?:openba\w*|publiek\w*|public\w*|voor iedereen|over de variatie)\b/.test(text)) {
+    if (/\b(?:openba\w*|publiek\w*|public\w*|voor iedereen|over de variatie)\b/.test(text) && !/\b(?:niet|geen) (?:op (?:de |het )?)?(?:openba\w*|publiek\w*|public\w*|voor iedereen|over de variatie)\b/.test(text)) {
       return '<p>Bedoel je de openbare pagina <a href="over-variatie.html" target="_blank" rel="noopener noreferrer">Over de Variatie</a>? Foto’s uit je VMMS-dossier verschijnen daar niet automatisch. Deze assistent kan zelf niets uploaden of openbaar zetten.</p><p>Kies eerst welke foto en welk bijschrift iedereen mag zien. Laat het daarna afzonderlijk op de openbare pagina plaatsen.</p>';
     }
     const driveTip = '<p>Is Drive nog niet verbonden? Ga naar <b>Instellingen → Verbinden met Google Drive</b>.</p>';
@@ -282,17 +282,22 @@
     if (/\b(?:importpakket|vmmsphotos)\b/.test(text)) {
       return '<p>Een bestaand foto-importpakket laad je via <b>Instellingen → Drive-fotoarchief → Foto-importpakket kiezen</b>. Dit is voor een <b>.vmmsphotos</b>-pakket, niet voor een losse foto.</p>'+driveTip+'<button type="button" class="btn secondary" data-assistant-open="settings">Open Instellingen</button>'+unshared;
     }
-    if (/\b(?:werkbon(?:nen)?|werkorders?)\b/.test(text)) {
+    const ownAlbum = /\b(?:album|fotoalbum) (?:van )?(?:mijn |mn |ons |onze |de )?(?:eigen )?(?:schip|boot|variatie)\b|\balbum variatie\b|\beigen (?:schip|boot|fotoalbum|scheepsalbum)\b|\b(?:niet|geen) (?:die van |in )?(?:inspiratie|klus ?foto\w*|werkbon\w*)\b/.test(text);
+    const shipAlbumUpload = '<p>Een foto van je eigen schip hoort in <b>Fotoarchief → Album Variatie</b>. Klik op <b>Foto aan album toevoegen</b>, kies de foto, geef die een titel en klik op <b>Bewaar in Album Variatie</b>. De foto komt niet bij Inspiratie of werkfoto’s.</p>'+driveTip+'<button type="button" class="btn secondary" data-assistant-ship-photo>Foto aan album toevoegen</button>'+unshared;
+    if (ownAlbum && upload.test(text)) return shipAlbumUpload;
+    if (/\b(?:werkbon(?:nen)?|werkorders?|klus ?foto(?:s)?|werk ?foto(?:s)?)\b/.test(text)) {
       return '<p>Voor foto’s bij een klus: open <b>Nieuwe werkbon</b>, kies het object en voeg bestanden toe bij <b>Voorfoto’s</b>, <b>Tijdensfoto’s</b> of <b>Nafoto’s</b>. Kies daarna <b>Werkbon verwerken</b>.</p><button type="button" class="btn secondary" data-assistant-open="workorder">Open Nieuwe werkbon</button>'+unshared;
     }
     if (/\binspecties?\b/.test(text)) {
       return '<p>Voor een foto bij een inspectie: open <b>Inspecties</b> en voeg de foto toe aan de inspectie. Bij een bestaande inspectie kun je met <b>Nafoto toevoegen</b> ook het resultaat vastleggen. VMMS rondt die inspectie daarmee af.</p><button type="button" class="btn secondary" data-assistant-open="inspections">Open Inspecties</button>'+unshared;
     }
     if (!upload.test(text)) {
-      return '<p>Open <b>Fotoarchief</b> om de huidige of historische foto’s te bekijken. Klik op een foto voor een grotere weergave.</p><button type="button" class="btn secondary" data-assistant-open="photos">Open Fotoarchief</button>';
+      return '<p>Open <b>Fotoarchief → Album Variatie</b> om de foto’s van je eigen schip te bekijken. Historische foto’s staan apart. Klik op een foto voor een grotere weergave.</p><button type="button" class="btn secondary" data-assistant-open="photos">Open Fotoarchief</button>';
     }
-    const note = archive.test(text) ? '<p>Onder <b>Fotoarchief</b> bekijk je bestaande scheepsfoto’s. Daar is geen knop om een losse foto toe te voegen.</p>' : '';
-    return note+'<p>Voor een losse foto in VMMS: ga naar <b>Inspiratie → Foto toevoegen</b>. Kies je foto, vul een titel in en klik op <b>Upload naar Drive</b>. Gaat het om bewijs bij een klus? Voeg de foto dan liever toe via <b>Nieuwe werkbon</b>.</p>'+driveTip+'<button type="button" class="btn secondary" data-assistant-open="inspiration">Open Inspiratie</button> <button type="button" class="btn secondary" data-assistant-open="workorder">Open Nieuwe werkbon</button>'+unshared;
+    if (/\b(?:inspiratie|inspiratiefoto\w*|referentiefoto\w*)\b/.test(text)) {
+      return '<p>Voor een foto als voorbeeld: open <b>Inspiratie → Foto toevoegen</b>, kies je foto, vul een titel in en klik op <b>Upload naar Drive</b>.</p>'+driveTip+'<button type="button" class="btn secondary" data-assistant-open="inspiration">Open Inspiratie</button>'+unshared;
+    }
+    return shipAlbumUpload;
   }
 
   function answer(query, searchQuery = query) {
@@ -341,7 +346,7 @@
     root.innerHTML = `<div class="assistant-shell">
       <div class="assistant-header"><div><span class="assistant-kicker">Assistent voor de Variatie</span><h2>Jarvis</h2><p>Zoek in je scheepsdossier of open direct waar je moet zijn. Jarvis uploadt en publiceert niets uit zichzelf.</p></div><div class="assistant-status"><span></span>${localStorage.getItem(DRIVE_LAST_SYNC_KEY) ? 'Drive eerder gesynchroniseerd' : 'Lokale VMMS-data'}</div></div>
       <nav class="assistant-suggestions" aria-label="Jarvis snelkoppelingen">
-        <button type="button" data-assistant-open="inspiration" data-assistant-photo-form>Open foto toevoegen</button>
+        <button type="button" data-assistant-ship-photo>Foto aan Album Variatie toevoegen</button>
         <button type="button" data-assistant-open="maintenance">Open onderhoud</button>
         <button type="button" data-assistant-open="plotter">Open varen</button>
         <button type="button" data-assistant-open="logbook">Open logboek</button>
@@ -394,11 +399,9 @@
       ask(input?.value);
     });
     root.querySelectorAll('[data-assistant-question]').forEach(button => button.addEventListener('click', () => ask(button.dataset.assistantQuestion)));
-    root.querySelectorAll('[data-assistant-open]').forEach(button => button.addEventListener('click', () => {
-      openView(button.dataset.assistantOpen);
-      // Only open the form; file selection and upload still require the user.
-      if (button.hasAttribute('data-assistant-photo-form')) document.querySelector('#addInspirationPhoto')?.click();
-    }));
+    root.querySelectorAll('[data-assistant-open]').forEach(button => button.addEventListener('click', () => openView(button.dataset.assistantOpen)));
+    // Only open the form; file selection and upload still require the user.
+    root.querySelectorAll('[data-assistant-ship-photo]').forEach(button => button.addEventListener('click', () => window.VMMS_ASSISTANT_BRIDGE?.openShipPhotoUpload()));
     root.querySelectorAll('[data-assistant-source]').forEach(button => button.addEventListener('click', () => {
       const source = findSource(button.dataset.assistantSource);
       if (source) window.VMMS_ASSISTANT_BRIDGE?.openSource({view:source.view,id:source.id,title:source.title});

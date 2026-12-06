@@ -1,7 +1,7 @@
 
 (() => {
 'use strict';
-const VMMS_BUILD='4.4.10-vaarweer-20261206';
+const VMMS_BUILD='4.4.11-eigen-scheepsalbum-20261206';
 const STORAGE_KEY='vmms_variatie_data_v1';
 const DRIVE_ENABLED_KEY='vmms_drive_enabled_v1';
 const DRIVE_FILE_ID_KEY='vmms_drive_file_id_v1';
@@ -439,6 +439,99 @@ function relinkPhotoLibraryFromDrive({automatic=false}={}){
   });
   updatePhotoIndexUi('Drive-fotoarchief controleren…');
   return photoIndexRepair;
+}
+
+const SHIP_ALBUM_ROLE='ship-album';
+const SHIP_ALBUM_MAX_BYTES=20*1024*1024;
+const SHIP_ALBUM_FORMATS=new Map([['image/jpeg','jpg'],['image/png','png'],['image/webp','webp']]);
+function newShipAlbumEntries(items){
+  return items.filter(item=>item.role===SHIP_ALBUM_ROLE)
+    .sort((a,b)=>String(b.uploadedAt||'').localeCompare(String(a.uploadedAt||'')))
+    .map(item=>({photoId:item.id,title:item.title,caption:item.caption||'',group:'current'}));
+}
+async function prepareShipAlbumImage(file){
+  if(!(file instanceof File)||!file.size)throw new Error('Kies eerst een foto.');
+  if(file.size>SHIP_ALBUM_MAX_BYTES)throw new Error('Kies een foto van hooguit 20 MB.');
+  const bytes=new Uint8Array(await file.slice(0,12).arrayBuffer());
+  const jpg=bytes[0]===0xff&&bytes[1]===0xd8&&bytes[2]===0xff;
+  const png=[0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a].every((value,i)=>bytes[i]===value);
+  const webp=[82,73,70,70].every((value,i)=>bytes[i]===value)&&[87,69,66,80].every((value,i)=>bytes[i+8]===value);
+  const mimeType=jpg?'image/jpeg':png?'image/png':webp?'image/webp':'';
+  if(!SHIP_ALBUM_FORMATS.has(mimeType))throw new Error('Gebruik een JPG-, PNG- of WebP-foto. Zet een HEIC-foto zo nodig eerst om.');
+  const blob=file.type===mimeType?file:file.slice(0,file.size,mimeType);
+  let thumbnail;
+  try{thumbnail=await createThumbnailFromBlob(blob)}catch{throw new Error('Deze afbeelding kan niet worden geopend. Kies een andere foto.')}
+  return {blob,mimeType,thumbnail};
+}
+async function uploadShipAlbumPhoto(file,{title,caption}){
+  if(document.body.classList.contains('security-locked'))throw new Error('Ontgrendel VMMS eerst.');
+  if(!driveConnected||!driveAccessToken)throw new Error('Verbind eerst Google Drive.');
+  if(driveSyncing)throw new Error('Drive is nog bezig met synchroniseren. Probeer het zo opnieuw.');
+  title=String(title||'').trim().slice(0,120);
+  if(!title)throw new Error('Geef de foto eerst een titel.');
+  caption=String(caption||'').trim().slice(0,500);
+  const originalDb=db,token=driveAccessToken;
+  driveSyncing=true;
+  clearTimeout(driveSyncTimer);
+  try{
+    const {blob,mimeType,thumbnail}=await prepareShipAlbumImage(file);
+    if(db!==originalDb||driveAccessToken!==token||document.body.classList.contains('security-locked'))throw new Error('De Drive-sessie is veranderd. Open het fotoalbum opnieuw.');
+    const id=uid('PHT-SHIP-'), ext=SHIP_ALBUM_FORMATS.get(mimeType);
+    const remote=await uploadAppDataBlob(`VMMS_FOTO_${id}.${ext}`,blob,{vmmsType:'photo-library',photoId:id,category:'Variatie',album:SHIP_ALBUM_ROLE});
+    if(typeof remote.id!=='string'||!remote.id)throw new Error('Drive bevestigde de foto-upload niet.');
+    if(db!==originalDb||driveAccessToken!==token||document.body.classList.contains('security-locked'))throw new Error('Het originele bestand is in Drive ontvangen, maar VMMS kon het niet aan dit album koppelen doordat de sessie veranderde.');
+    photoLibraryItems().push({id,title,caption,role:SHIP_ALBUM_ROLE,category:'Variatie',driveFileId:remote.id,mimeType,size:blob.size,thumbnail,uploadedAt:new Date().toISOString()});
+    try{saveData()}
+    catch{
+      db.photoLibrary.items=db.photoLibrary.items.filter(item=>item.id!==id);
+      try{await deleteDriveFileNow(remote.id)}
+      catch{throw new Error('Het origineel staat in Drive, maar het album kon de verwijzing niet bewaren. Probeer de foto niet meteen opnieuw te uploaden.')}
+      throw new Error('VMMS kon de foto niet bewaren op dit apparaat. Er is niets aan het album toegevoegd.');
+    }
+    clearTimeout(driveSyncTimer);
+    try{await uploadDriveDatabase();return {synced:true}}
+    catch(error){
+      driveLastError=error.message||String(error);
+      setDriveUi('error',driveLastError);
+      return {synced:false};
+    }
+  }finally{driveSyncing=false;if(localStorage.getItem(DRIVE_DIRTY_KEY)==='1')scheduleDriveSync()}
+}
+function openShipAlbumUpload(){
+  if(document.body.classList.contains('security-locked'))return;
+  $('#editDialog').setAttribute('aria-labelledby','dialogTitle');
+  openDialog('Foto aan Album Variatie toevoegen',`<form id="shipAlbumPhotoForm" class="form-grid">
+    <p class="span-2">Alleen in <b>Album Variatie · eigen schip</b>. Het origineel gaat naar het VMMS-archief in Google Drive, niet naar de openbare site, Inspiratie of een werkbon.</p>
+    <div class="span-2" id="shipAlbumDriveNotice" ${driveConnected?'hidden':''}>Verbind Google Drive om de foto te bewaren. <button type="button" class="btn secondary" id="shipAlbumConnect">Verbind Google Drive</button></div>
+    <label class="span-2">Foto<input name="photo" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" required></label>
+    <label class="span-2">Titel<input name="title" maxlength="120" placeholder="Bijvoorbeeld: Kerst aan boord" required></label>
+    <label class="span-2">Bijschrift (optioneel)<textarea name="caption" maxlength="500"></textarea></label>
+    <p class="span-2 muted">JPG, PNG of WebP · maximaal 20 MB.</p>
+    <p class="span-2" id="shipAlbumUploadStatus" role="status"></p>
+    <div class="span-2 form-actions"><button type="button" class="btn secondary" id="cancelShipAlbum">Annuleren</button><button type="submit" class="btn" ${driveConnected?'':'disabled'}>Bewaar in Album Variatie</button></div>
+  </form>`);
+  const form=$('#shipAlbumPhotoForm'), submit=form.querySelector('button[type="submit"]'), status=$('#shipAlbumUploadStatus'), connect=$('#shipAlbumConnect'), cancel=$('#cancelShipAlbum');
+  const dialog=$('#editDialog');
+  cancel.onclick=closeDialog;
+  connect.onclick=async()=>{
+    connect.disabled=true;
+    try{await connectGoogleDrive('consent')}
+    finally{if(form.isConnected){connect.disabled=false;$('#shipAlbumDriveNotice',form).hidden=driveConnected;submit.disabled=!driveConnected}}
+  };
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if(submit.disabled)return;
+    const file=form.elements.photo.files?.[0];
+    submit.disabled=true;cancel.disabled=true;
+    status.textContent='Foto aan Album Variatie toevoegen…';
+    try{
+      const {synced}=await uploadShipAlbumPhoto(file,{title:form.elements.title.value,caption:form.elements.caption.value});
+      if(form.isConnected&&dialog.open)closeDialog();
+      if(currentView==='photos'&&!document.body.classList.contains('security-locked'))renderPhotos();
+      toast(synced?'Foto toegevoegd aan Album Variatie.':'Foto toegevoegd op dit apparaat. De albumverwijzing is nog niet gesynchroniseerd met Drive.');
+    }catch(error){if(form.isConnected)status.textContent=error.message||'Foto toevoegen mislukt.'}
+    finally{if(form.isConnected){submit.disabled=!driveConnected;cancel.disabled=false;$('#shipAlbumDriveNotice',form).hidden=driveConnected}}
+  };
 }
 
 async function uploadNewInspirationPhoto(file,fields){
@@ -1765,7 +1858,7 @@ function manualStatusBadge(value){
 
 
 function renderPhotos(){
-  const current=VARIATIE_PHOTOS.filter(p=>p.group==='current');
+  const current=[...newShipAlbumEntries(photoLibraryItems()),...VARIATIE_PHOTOS.filter(p=>p.group==='current')];
   const historic=VARIATIE_PHOTOS.filter(p=>p.group==='historic');
   const stats=photoLibraryStats();
   const makeGrid=(items)=>`<div class="photo-grid">${items.map((p,i)=>`<article class="photo-card"><button class="photo-thumb" data-photo-id="${esc(p.photoId)}" data-title="${esc(p.title)}" data-caption="${esc(p.caption)}">${photoImgHtml(p.photoId,p.title)}</button><div class="photo-meta"><span class="meter-label">${esc(p.title)}</span><p>${esc(p.caption)}</p><small data-drive-photo-label="${esc(p.photoId)}">${photoLibraryItem(p.photoId)?.driveFileId?'Origineel in Google Drive':'Nog niet gekoppeld'}</small></div></article>`).join('')}</div>`;
@@ -1774,9 +1867,10 @@ function renderPhotos(){
     ${photoImgHtml('PHT-CUR-001','Variatie hoofdbeeld')}
     <div><span class="meter-label">Drive-fotoarchief</span><h3>Variatie door de jaren heen</h3><p>De grote originele bestanden staan in Google Drive. VMMS bewaart alleen lichte voorbeelden en koppelingen.</p><div class="photo-legend"><span><b>${current.length}</b> huidige foto’s</span><span><b>${historic.length}</b> historische foto’s</span><span><b data-drive-photo-count>${stats.drive}/${stats.total}</b> in Drive</span></div><p data-drive-photo-index-status role="status">${esc(photoIndexRepairStatus)}</p></div>
   </div>
-  <div class="card" style="margin-top:16px"><div class="section-title"><h3>Huidige foto’s</h3></div>${makeGrid(current)}</div>
+  <div class="card" style="margin-top:16px"><div class="section-title"><div><h3>Album Variatie</h3><small>Eigen schip · huidige foto’s</small></div><button type="button" class="btn" id="addShipAlbumPhoto">Foto aan album toevoegen</button></div>${makeGrid(current)}</div>
   <div class="card" style="margin-top:16px"><div class="section-title"><h3>Historische foto’s</h3></div>${makeGrid(historic)}</div>`;
   $$('.photo-thumb').forEach(button=>button.onclick=()=>{const id=button.dataset.photoId,item=photoLibraryItem(id);openDialog(button.dataset.title||'Foto',`<div class="photo-dialog-body">${photoImgHtml(id,button.dataset.title||'Foto')}<p class="muted">${esc(button.dataset.caption||'')}</p><div class="form-actions"><button class="btn secondary" id="closePhotoLibraryDialog">Sluiten</button></div></div>`);hydratePhotoImages($('#dialogBody'));$('#closePhotoLibraryDialog').onclick=closeDialog});
+  $('#addShipAlbumPhoto').onclick=openShipAlbumUpload;
   hydratePhotoImages($('#view-photos'));
 }
 
@@ -2834,6 +2928,11 @@ window.VMMS_ASSISTANT_BRIDGE={
     const row=[...(root?.querySelectorAll('.list-item, tr, article, .card')||[])].find(el=>el.textContent?.includes(id));
     if(row){row.scrollIntoView({block:'center',behavior:'smooth'});row.classList.add('assistant-source-target');setTimeout(()=>row.classList.remove('assistant-source-target'),3500)}
   },
+  openShipPhotoUpload(){
+    if(document.body.classList.contains('security-locked'))return;
+    navTo('photos');
+    openShipAlbumUpload();
+  },
   draftWorkOrder(source){
     if(document.body.classList.contains('security-locked'))return;
     const objectId=String(source?.objectId||'');
@@ -2863,7 +2962,7 @@ $('#editDialog').addEventListener('click',e=>{if(e.target===$('#editDialog'))clo
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredPrompt=e;$('#installBtn').hidden=false});
 $('#installBtn').onclick=async()=>{if(deferredPrompt){deferredPrompt.prompt();await deferredPrompt.userChoice;deferredPrompt=null;$('#installBtn').hidden=true}};
 if('serviceWorker' in navigator && location.protocol.startsWith('http')){
-  navigator.serviceWorker.register('service-worker.js?v=4.4.10-vaarweer-20261206',{updateViaCache:'none'})
+  navigator.serviceWorker.register('service-worker.js?v=4.4.11-eigen-scheepsalbum-20261206',{updateViaCache:'none'})
     .then(registration=>registration.update())
     .catch(()=>{});
 }
