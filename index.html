@@ -5,13 +5,14 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#050607">
 <meta name="robots" content="noindex,nofollow,noarchive">
-<title>VMMS Variatie · 4.4.11 · 2026-12-06</title>
-<link rel="manifest" href="manifest.json?v=4.4.11-eigen-scheepsalbum-20261206">
+<title>VMMS Variatie · 4.4.12 · 2026-12-06</title>
+<link rel="manifest" href="manifest.json?v=4.4.12-agenda-20261206">
 <link rel="icon" href="vmms-logo-192.png" type="image/png">
 <link rel="stylesheet" href="styles.css?v=4.1.0-drive-fotoarchief-20260718">
 <link rel="stylesheet" href="assistant.css?v=4.4.0-assistent-20260928">
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css?v=1.9.4">
-<link rel="stylesheet" href="wheelhouse.css?v=4.4.11-eigen-scheepsalbum-20261206">
+<link rel="stylesheet" href="wheelhouse.css?v=4.4.12-agenda-20261206">
+<link rel="stylesheet" href="vmms-layout.css?v=4.4.12-agenda-20261206">
 </head>
 <body class="security-locked">
 
@@ -42,6 +43,8 @@
       <button data-view="dashboard" class="active">⌂ Dashboard</button>
       <button data-view="plotter">⌖ Kaartplotter</button>
       <button data-view="music">♪ Muziek</button>
+      <button data-view="agenda">▦ Agenda</button>
+      <button data-view="homey">⌂ Homey</button>
       <button data-view="assistant">✦ Jarvis</button>
       <button data-view="ship">⚓ Scheepsgegevens</button>
       <button data-view="workorder">＋ Nieuwe werkbon</button>
@@ -81,6 +84,8 @@
       <section id="view-dashboard" class="view active"></section>
       <section id="view-plotter" class="view"></section>
       <section id="view-music" class="view"></section>
+      <section id="view-agenda" class="view"></section>
+      <section id="view-homey" class="view"></section>
       <section id="view-assistant" class="view"></section>
       <section id="view-ship" class="view"></section>
       <section id="view-workorder" class="view"></section>
@@ -128,17 +133,22 @@
 <script src="assistant-knowledge.js?v=4.3.0-assistent-20260924"></script>
 <script src="assistant-diagrams.js?v=4.4.0-assistent-20260928"></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="drive-photo-index.js?v=4.4.11-eigen-scheepsalbum-20261206"></script>
+<script src="drive-photo-index.js?v=4.4.12-agenda-20261206"></script>
 <script src="vendor/leaflet/leaflet.js?v=1.9.4"></script>
 <script src="vendor/proj4/proj4.js?v=2.15.0"></script>
-<script type="module" src="route-panel.mjs?v=4.4.11-eigen-scheepsalbum-20261206"></script>
-<script src="spotify-premium.js?v=4.4.11-eigen-scheepsalbum-20261206"></script>
-<script src="compact-music.js?v=4.4.11-eigen-scheepsalbum-20261206"></script>
-<script src="plotter.js?v=4.4.11-eigen-scheepsalbum-20261206"></script>
-<script src="rigging-status.js?v=4.4.11-eigen-scheepsalbum-20261206"></script>
-<script src="victron-local.js?v=4.4.11-eigen-scheepsalbum-20261206"></script>
-<script src="vaarweer.js?v=4.4.11-eigen-scheepsalbum-20261206"></script>
-<script src="app.js?v=4.4.11-eigen-scheepsalbum-20261206"></script>
-<script src="assistant.js?v=4.4.11-eigen-scheepsalbum-20261206"></script>
+<script type="module" src="route-panel.mjs?v=4.4.12-agenda-20261206"></script>
+<script src="spotify-premium.js?v=4.4.12-agenda-20261206"></script>
+<script src="compact-music.js?v=4.4.12-agenda-20261206"></script>
+<script src="plotter.js?v=4.4.12-agenda-20261206"></script>
+<script src="rigging-status.js?v=4.4.12-agenda-20261206"></script>
+<script src="victron-local.js?v=4.4.12-agenda-20261206"></script>
+<script src="vaarweer.js?v=4.4.12-agenda-20261206"></script>
+<script src="agenda-core.js?v=4.4.12-agenda-20261206"></script>
+<script src="agenda-google.js?v=4.4.12-agenda-20261206"></script>
+<script src="agenda.js?v=4.4.12-agenda-20261206"></script>
+<script src="homey-local.js?v=4.4.12-agenda-20261206"></script>
+<script src="app.js?v=4.4.12-agenda-20261206"></script>
+<script src="assistant.js?v=4.4.12-agenda-20261206"></script>
+<script src="vmms-layout.js?v=4.4.12-agenda-20261206"></script>
 </body>
 </html>

@@ -1,5 +1,5 @@
 const CACHE_PREFIX='vmms-variatie-';
-const CACHE=CACHE_PREFIX+'4.4.11-eigen-scheepsalbum-20261206';
+const CACHE=CACHE_PREFIX+'4.4.12-agenda-20261206';
 const SCOPE=new URL(self.registration.scope);
 const CORE=[
   './',
@@ -15,21 +15,27 @@ const CORE=[
   'assistant-knowledge.js?v=4.3.0-assistent-20260924',
   'assistant-diagrams.js?v=4.4.0-assistent-20260928',
   'assistant.css?v=4.4.0-assistent-20260928',
-  'drive-photo-index.js?v=4.4.11-eigen-scheepsalbum-20261206',
+  'drive-photo-index.js?v=4.4.12-agenda-20261206',
   'vendor/leaflet/leaflet.js?v=1.9.4',
   'vendor/leaflet/leaflet.css?v=1.9.4',
-  'wheelhouse.css?v=4.4.11-eigen-scheepsalbum-20261206',
-  'plotter.js?v=4.4.11-eigen-scheepsalbum-20261206',
+  'wheelhouse.css?v=4.4.12-agenda-20261206',
+  'plotter.js?v=4.4.12-agenda-20261206',
   'vendor/proj4/proj4.js?v=2.15.0','vendor/dutch-waterways/router.mjs',
-  'route-panel.mjs?v=4.4.11-eigen-scheepsalbum-20261206','route-engine.mjs','route-destinations.mjs','ais-source.mjs','route-time.mjs',
-  'spotify-premium.js?v=4.4.11-eigen-scheepsalbum-20261206',
-  'compact-music.js?v=4.4.11-eigen-scheepsalbum-20261206','over-variatie.html','over-variatie.css',
-  'rigging-status.js?v=4.4.11-eigen-scheepsalbum-20261206',
-  'victron-local.js?v=4.4.11-eigen-scheepsalbum-20261206',
-  'vaarweer.js?v=4.4.11-eigen-scheepsalbum-20261206',
-  'app.js?v=4.4.11-eigen-scheepsalbum-20261206',
-  'assistant.js?v=4.4.11-eigen-scheepsalbum-20261206',
-  'manifest.json?v=4.4.11-eigen-scheepsalbum-20261206',
+  'route-panel.mjs?v=4.4.12-agenda-20261206','route-engine.mjs','route-destinations.mjs','ais-source.mjs','route-time.mjs',
+  'spotify-premium.js?v=4.4.12-agenda-20261206',
+  'compact-music.js?v=4.4.12-agenda-20261206','over-variatie.html','over-variatie.css',
+  'rigging-status.js?v=4.4.12-agenda-20261206',
+  'victron-local.js?v=4.4.12-agenda-20261206',
+  'vaarweer.js?v=4.4.12-agenda-20261206',
+  'agenda-core.js?v=4.4.12-agenda-20261206',
+  'agenda-google.js?v=4.4.12-agenda-20261206',
+  'agenda.js?v=4.4.12-agenda-20261206',
+  'homey-local.js?v=4.4.12-agenda-20261206',
+  'app.js?v=4.4.12-agenda-20261206',
+  'assistant.js?v=4.4.12-agenda-20261206',
+  'vmms-layout.css?v=4.4.12-agenda-20261206',
+  'vmms-layout.js?v=4.4.12-agenda-20261206',
+  'manifest.json?v=4.4.12-agenda-20261206',
   'vmms-logo-192.png','vmms-logo-512.png','vmms-logo-full.png','restauratieplan.html'
 ];
 
