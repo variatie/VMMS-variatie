@@ -23,13 +23,13 @@ test('foto-upload vraagt niet zoeken naar een Victron-project',()=>{
     'Hoe voeg ik een foto toe aan de website?'
   ]){
     const html=answer(prompt);
-    assert.match(html,/Inspiratie → Foto toevoegen/);
-    assert.match(html,/Upload naar Drive/);
-    assert.match(html,/data-assistant-open="inspiration"/);
+    assert.match(html,/Fotoarchief → Album Variatie/);
+    assert.match(html,/Bewaar in Album Variatie/);
+    assert.match(html,/data-assistant-ship-photo/);
     assert.doesNotMatch(html,/Victron installatie vernieuwen|Gevonden bronnen|geüpload/);
   }
   const app=read('app.js'),index=read('index.html');
-  for(const label of ['Inspiratiefoto toevoegen','Upload naar Drive','Verbinden met Google Drive','Werkbon verwerken','Foto-importpakket kiezen']){
+  for(const label of ['Foto aan Album Variatie toevoegen','Bewaar in Album Variatie','Upload naar Drive','Verbinden met Google Drive','Werkbon verwerken','Foto-importpakket kiezen']){
     assert.ok(app.includes(label),label+' bestaat in VMMS');
   }
   assert.ok(index.includes('data-view="inspiration"'));
@@ -50,7 +50,7 @@ test('werkbon, inspectie, archief en importpakket linken naar de werkelijk gebru
   assert.match(answer('Waar zet ik een foto van de inspectie neer?'),/data-assistant-open="inspections"/);
   assert.match(answer('Waar kan ik het fotoarchief zien?'),/data-assistant-open="photos"/);
   assert.match(answer('Hoe importeer ik een foto-importpakket?'),/Foto-importpakket kiezen/);
-  assert.match(answer('Hoe kan ik foto’s invoegen in het fotoarchief?'),/geen knop om een losse foto toe te voegen/);
+  assert.match(answer('Hoe kan ik foto’s invoegen in het fotoarchief?'),/data-assistant-ship-photo/);
 });
 
 test('apparatuurvragen en niet-foto uploads blijven zoeken in dossierbronnen',()=>{
@@ -60,5 +60,17 @@ test('apparatuurvragen en niet-foto uploads blijven zoeken in dossierbronnen',()
     assert.doesNotMatch(html,/Inspiratie → Foto toevoegen|Upload naar Drive/);
   }
   const prompt='En hoe kan ik die uploaden?';
-  assert.match(answer(prompt,contextualQuery(prompt,[{role:'user',content:'Waar kan ik de foto van de Victron toevoegen?'}])),/Upload naar Drive/);
+  assert.match(answer(prompt,contextualQuery(prompt,[{role:'user',content:'Waar kan ik de foto van de Victron toevoegen?'}])),/Bewaar in Album Variatie/);
+});
+
+test('kerstfoto van eigen schip opent alleen het privé-album en niet een voorbeeld of werkbon',()=>{
+  const question='Ik heb een leuke kerstfoto van mijn schip en wil die aan een album toevoegen van mn eigen schip, niet die van inspiratie of klus fotos';
+  for(const prompt of [question,'Kan ik mijn kerstfoto in Album Variatie zetten, niet openbaar?', 'Foto van mijn eigen boot aan het fotoalbum toevoegen']){
+    const html=answer(prompt);
+    assert.match(html,/Fotoarchief → Album Variatie/);
+    assert.match(html,/data-assistant-ship-photo/);
+    assert.doesNotMatch(html,/data-assistant-open="(?:inspiration|workorder)"|href="over-variatie\.html"/);
+  }
+  assert.match(answer('Kan ik een inspiratiefoto uploaden?'),/data-assistant-open="inspiration"/);
+  assert.match(answer('Hoe upload ik een klusfoto?'),/data-assistant-open="workorder"/);
 });
