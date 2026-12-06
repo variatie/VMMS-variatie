@@ -1,5 +1,5 @@
 const CACHE_PREFIX='vmms-variatie-';
-const CACHE=CACHE_PREFIX+'4.4.2-assistent-20261206';
+const CACHE=CACHE_PREFIX+'4.4.3-stuurhut-20261206';
 const SCOPE=new URL(self.registration.scope);
 const CORE=[
   './',
@@ -15,9 +15,14 @@ const CORE=[
   'assistant-knowledge.js?v=4.3.0-assistent-20260924',
   'assistant-diagrams.js?v=4.4.0-assistent-20260928',
   'assistant.css?v=4.4.0-assistent-20260928',
-  'app.js?v=4.4.2-assistent-20261206',
-  'assistant.js?v=4.4.2-assistent-20261206',
-  'manifest.json?v=4.4.2-assistent-20261206',
+  'drive-photo-index.js?v=4.4.3-stuurhut-20261206',
+  'vendor/leaflet/leaflet.js?v=1.9.4',
+  'vendor/leaflet/leaflet.css?v=1.9.4',
+  'wheelhouse.css?v=4.4.3-stuurhut-20261206',
+  'plotter.js?v=4.4.3-stuurhut-20261206',
+  'app.js?v=4.4.3-stuurhut-20261206',
+  'assistant.js?v=4.4.3-stuurhut-20261206',
+  'manifest.json?v=4.4.3-stuurhut-20261206',
   'vmms-logo-192.png','vmms-logo-512.png','vmms-logo-full.png','restauratieplan.html'
 ];
 
