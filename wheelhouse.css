@@ -14,3 +14,13 @@
 .vmms-route-panel details{margin:.7rem 0}
 .vmms-music iframe,.vmms-music audio{width:100%;max-width:480px;margin:.6rem 0;border:0;border-radius:8px}
 .vmms-music label,.vmms-music-url{display:block;max-width:480px;margin:.5rem 0}
+
+.vmms-music-layout{display:grid;gap:1rem}
+.vmms-spotify-deck{margin-block:1rem;padding:clamp(.8rem,3vw,1.8rem);border-radius:1rem;background:#142b25;color:#effbf4}
+.vmms-spotify-deck [data-sp-track]{font-size:clamp(1.3rem,4vw,2.1rem);font-weight:700;overflow-wrap:anywhere;margin-top:0}
+.vmms-spotify-actions{display:flex;flex-wrap:wrap;gap:.55rem;margin:.75rem 0}
+.vmms-spotify .btn{min-height:44px}
+.vmms-spotify label{display:block;max-width:48rem;margin:.65rem 0}
+.vmms-spotify input{display:block;width:100%;min-height:44px}
+.vmms-spotify input[readonly]{cursor:text}
+.vmms-spotify summary{cursor:pointer;padding:.5rem 0}
