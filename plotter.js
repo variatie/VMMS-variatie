@@ -11,7 +11,7 @@
     root.innerHTML=`
       <section class="card">
         <h3>Kaartplotter · proefversie</h3>
-        <p>Online overzichtskaart met Nederlandse vaarwegen. Geen nautische ENC, dieptes of AIS-doelen van andere schepen. Gebruik OpenCPN en actuele vaarweginformatie voor navigatie.</p>
+        <p>Online overzichtskaart met Nederlandse vaarwegen, optionele kaartlagen en AIS via je eigen Signal K. Geen nautische ENC of dieptekaart. Gebruik OpenCPN en actuele vaarweginformatie voor navigatie.</p>
         <div class="vmms-plotter-actions">
           <button type="button" class="btn" data-gps>Toon mijn locatie</button>
           <button type="button" class="btn secondary" data-center>Centreer kaart</button>
@@ -19,20 +19,27 @@
           <button type="button" class="btn secondary" data-zoom-in>Zoom +</button>
           <button type="button" class="btn secondary" data-zoom-out>Zoom −</button>
           <label><input type="checkbox" data-water checked> Vaarwegen</label>
+          <label><input type="checkbox" data-bridges> Bruggen</label>
+          <label><input type="checkbox" data-buoys> Boeien</label>
+          <label><input type="checkbox" data-ais-targets> AIS-schepen</label>
         </div>
         <p data-gps-status role="status">Locatie staat uit.</p>
         <div data-chart class="vmms-chart" role="region" aria-label="Overzichtskaart van Nederland"></div>
         <p data-map-status role="status">Online kaart laden…</p>
+        <p data-object-status role="status"></p>
+        <p data-ais-target-status role="status"></p>
+        <details data-chart-limitations><summary>Wat tonen deze kaartlagen?</summary><p>Bruggen en boeien komen uit kaartregistraties van Rijkswaterstaat. De laag zegt niets over actuele brugbediening, doorvaarthoogte of verplaatste betonning. AIS toont alleen recente berichten die je eigen ontvanger via Signal K doorgeeft. Niet elk schip zendt AIS uit.</p></details>
         <section class="vmms-route-panel" data-route-panel aria-label="Vaarroute plannen"></section>
         <p class="muted">De positie komt van je browser en is niet automatisch die van je USB-gps. VMMS bewaart geen route of positie. De online kaartleverancier ontvangt aanvragen voor het gebied dat je bekijkt.</p>
         <a href="https://www.vaarweginformatie.nl/" target="_blank" rel="noopener noreferrer">Open officiële vaarweginformatie</a>
       </section>`;
     const el=key=>root.querySelector('[data-'+key+']');
     const gps=el('gps'),center=el('center'),home=el('home'),waterToggle=el('water');
-    const gpsStatus=el('gps-status'),mapStatus=el('map-status');
+    const gpsStatus=el('gps-status'),mapStatus=el('map-status'),objectStatus=el('object-status');
+    const chartToggles={bruggen:el('bridges'),boeien:el('buoys')};
     if(!window.L){
       mapStatus.textContent='Kaartmodule niet beschikbaar. Open het portaal opnieuw zodra je online bent.';
-      gps.disabled=center.disabled=home.disabled=waterToggle.disabled=el('zoom-in').disabled=el('zoom-out').disabled=true;
+      gps.disabled=center.disabled=home.disabled=waterToggle.disabled=el('zoom-in').disabled=el('zoom-out').disabled=el('ais-targets').disabled=chartToggles.bruggen.disabled=chartToggles.boeien.disabled=true;
       return;
     }
     const bounds=L.latLngBounds([50.4,2.7],[54.1,7.7]);
@@ -54,14 +61,43 @@
       layer.on('load',setMapStatus);
     };
     monitor(base,'base');monitor(water,'water');
+    const chartLayers={};
+    for(const [key,toggle] of Object.entries(chartToggles)){
+      const spec=window.VMMS_MAP_OBJECTS?.[key];
+      if(!spec){toggle.disabled=true;continue;}
+      const layer=L.tileLayer.wms(spec.url,{...spec.options,bounds,noWrap:true,maxZoom:21});
+      chartLayers[key]=layer;
+      layer.on('loading',()=>{failed[key]=false;showObjectStatus();});
+      layer.on('tileerror',()=>{failed[key]=true;showObjectStatus();});
+      layer.on('load',showObjectStatus);
+      toggle.onchange=()=>{
+        failed[key]=false;
+        if(toggle.checked)layer.addTo(map);else layer.remove();
+        showObjectStatus();
+      };
+    }
+    function showObjectStatus(){
+      const selected=Object.keys(chartLayers).filter(key=>chartToggles[key].checked);
+      if(!selected.length){objectStatus.textContent='';return;}
+      if(!navigator.onLine){objectStatus.textContent='Offline: de kaartlagen voor bruggen en boeien zijn niet gegarandeerd.';return;}
+      const hidden=selected.filter(key=>map.getZoom()<chartLayers[key].options.minZoom);
+      const active=selected.filter(key=>!hidden.includes(key));
+      const errors=active.filter(key=>failed[key]);
+      const zoom=hidden.length?'Zoom verder in voor '+hidden.join(' en ')+'. ':'';
+      objectStatus.textContent=zoom+(errors.length?'Niet volledig geladen: '+errors.join(' en ')+'. Gebruik je actuele vaarkaart.':active.length?'Geselecteerde Rijkswaterstaatlagen: '+active.join(' en ')+'. Bediening, doorvaarthoogte en actuele betonning worden niet gecontroleerd.':'');
+    }
+    map.on('zoomend',showObjectStatus);
     base.addTo(map);water.addTo(map);
     waterToggle.onchange=()=>{if(waterToggle.checked)water.addTo(map);else map.removeLayer(water);setMapStatus();};
     home.onclick=()=>map.setView(HOME,13);
     el('zoom-in').onclick=()=>map.zoomIn();
     el('zoom-out').onclick=()=>map.zoomOut();
+    if(!window.VMMS_ROUTE_PANEL)el('ais-targets').disabled=true;
     const disposeRoutes=window.VMMS_ROUTE_PANEL?.mount(root,map)||(()=>{});
     window.addEventListener('online',setMapStatus);
     window.addEventListener('offline',setMapStatus);
+    window.addEventListener('online',showObjectStatus);
+    window.addEventListener('offline',showObjectStatus);
     setMapStatus();
 
     let watch=null,timer=null,marker=null,circle=null,latest=null,request=0,centerPending=false;
@@ -134,6 +170,8 @@
       stopLocation();
       window.removeEventListener('online',setMapStatus);
       window.removeEventListener('offline',setMapStatus);
+      window.removeEventListener('online',showObjectStatus);
+      window.removeEventListener('offline',showObjectStatus);
       map.remove();
       dispose=()=>{};
     };
