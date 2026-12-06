@@ -29,16 +29,51 @@ export function createRouter(data){
   });
   return new Router(copy);
 }
-function getPlanningRouter(router,avoidNorthernShortcut){
-  const key=avoidNorthernShortcut?'westernTripRouter':'planningRouter';
+// FIS sections spatially cross-checked against the RWS NWB_vaarwegen WFS.
+// The scoped route stays on the Harlingen–Slenk corridor; it does not use a
+// Schuitengat shortcut or the parallel Hanerak/recreation channel.
+const WAD_SECTION_IDS = new Set([
+  30986080,40187616,30984437,30985356,30986882,30984494,
+  30985781,45022,30984493,30986390,30985637
+]);
+const WAD_START_SECTION = 30986080;
+const TERSCHELLING_HARBOUR = new Set([30985637,30986390]);
+const HARBOUR_SEA_REFERENCE = [53.17615,5.40427];
+const WEST_HARBOUR_REFERENCE = [53.35934,5.21749];
+const WAD_SOURCE='https://waddenzee.nl/publish/pages/319/rapport_duurzame_vaargeuldimensies_waddenzee.pdf#page=16';
+function getPlanningRouter(router,avoidNorthernShortcut,wad=false){
+  const key=(avoidNorthernShortcut?'westernTripRouter':'planningRouter')+(wad?'Wad':'');
   if(Object.hasOwn(router,key))return router[key];
   const north=avoidNorthernShortcut?router.structures.find(s=>s.name===CAMBUUR_SOURCE)?.edge:null;
   const scoped=Object.create(router);
+  const {sectionId,source,target}=router.data.edges;
+  const restrictedSeaNodes=new Set();
+  if(wad){
+    if([...WAD_SECTION_IDS].some(id=>!sectionId.includes(id)))throw new Error('De veilige afbakening van de Wad-schets ontbreekt in deze kaartdata.');
+    const first=sectionId.indexOf(WAD_START_SECTION), harbour=sectionId.indexOf(22924);
+    const seam=[source[first],target[first]].find(n=>n===source[harbour]||n===target[harbour]);
+    if(seam===undefined)throw new Error('De aansluiting bij Harlingen ontbreekt in deze kaartdata.');
+    for(let i=0;i<sectionId.length;i++) if(WAD_SECTION_IDS.has(sectionId[i])){restrictedSeaNodes.add(source[i]);restrictedSeaNodes.add(target[i]);}
+    restrictedSeaNodes.delete(seam);
+  }
   scoped.usableMask=function(v,withClass){
     const mask=router.usableMask(v,withClass);
-    const ids=router.data.edges.sectionId;
-    for(let i=0;i<ids.length;i++) if(i===north||CENTRE_SECTIONS.has(ids[i]))mask[i]=0;
+    for(let i=0;i<sectionId.length;i++) {
+      if(i===north||CENTRE_SECTIONS.has(sectionId[i])||
+        (wad&&!WAD_SECTION_IDS.has(sectionId[i])&&(restrictedSeaNodes.has(source[i])||restrictedSeaNodes.has(target[i]))))mask[i]=0;
+    }
     return mask;
+  };
+  scoped.result=function(legs,snaps,v){
+    const result=router.result(legs,snaps,v);
+    result.sections=[];
+    for(const leg of legs){
+      const onWad=wad&&WAD_SECTION_IDS.has(sectionId[leg.edge]), pts=router.piece(leg);
+      const last=result.sections.at(-1);
+      if(last?.onWad===onWad){last.coords.push(...pts.slice(1));last.lengthM+=leg.length;}
+      else result.sections.push({onWad,coords:pts,lengthM:leg.length});
+    }
+    return result;
   };
   router[key]=scoped;
   return scoped;
@@ -61,37 +96,43 @@ export function routeWith(router,project,start,end,vessel) {
   if(!isDutchPoint(start)||!isDutchPoint(end))throw new Error('Kies vertrek en bestemming bij een Nederlandse vaarweg.');
   const toRD=([lat,lon])=>project('EPSG:4326',RD,[lon,lat]);
   const toLL=xy=>project(RD,'EPSG:4326',xy).reverse();
-  // Do not snap past an incompatible starting or ending reach.
+  const inLee=[53.175,53.215,5.75,5.86], inHarl=[53.15,53.215,5.39,5.47], inWest=[53.33,53.48,5.13,5.62];
+  const within=(p,b)=>p[0]>=b[0]&&p[0]<=b[1]&&p[1]>=b[2]&&p[1]<=b[3];
+  const leeHarlingen=(within(start,inLee)&&within(end,inHarl))||(within(end,inLee)&&within(start,inHarl));
+  const wantsWad=(within(start,inWest)&&(within(end,inLee)||within(end,inHarl)))||(within(end,inWest)&&(within(start,inLee)||within(start,inHarl)));
+  const westTrip=leeHarlingen||(wantsWad&&(within(start,inLee)||within(end,inLee)));
   const unfiltered=router.usableMask(router.vessel({}),true);
   const startRD=toRD(start), endRD=toRD(end);
-  for(const [point,label] of [[startRD,'Vertrek'],[endRD,'Bestemming']]){
+  for(const [point,label,position] of [[startRD,'Vertrek',start],[endRD,'Bestemming',end]]){
     const anchor=router.snap(...point,unfiltered);
-    if(anchor.distance>MAX_ACCESS)throw new Error(label+' ligt te ver van een geregistreerde vaarweg.');
-    if(CENTRE_SECTIONS.has(router.data.edges.sectionId[anchor.edge]))throw new Error(label+' ligt op een beperkt deel van de Leeuwarder binnenstad. Controleer bediening bij de gemeente.');
+    if(anchor.distance>MAX_ACCESS)throw new Error(label+' ligt te ver van een geregistreerde vaarweg. Kies een havenpunt of tik in het water.');
+    const id=router.data.edges.sectionId[anchor.edge];
+    if(wantsWad&&within(position,inWest)&&!TERSCHELLING_HARBOUR.has(id))throw new Error('Deze Wad-schets gaat alleen naar de haven van West-Terschelling. Kies daar een punt in het water.');
+    if(CENTRE_SECTIONS.has(id))throw new Error(label+' ligt op een beperkt deel van de Leeuwarder binnenstad. Controleer bediening bij de gemeente.');
     for(const [key,name] of [['length','lengte'],['beam','breedte'],['draught','diepgang'],['airDraught','hoogte']]){
       const limit=router.limits[key][anchor.edge];
       if(Number.isFinite(limit)&&Number.isFinite(vessel[key])&&vessel[key]>limit)throw new Error(label+' ligt op een vaarvak met een geregistreerde grens voor '+name+' van '+limit.toLocaleString('nl-NL')+' m. Controleer dit bij de beheerder.');
     }
   }
-  const inLee=[53.175,53.215,5.75,5.86], inHarl=[53.15,53.215,5.39,5.47];
-  const within=(p,b)=>p[0]>=b[0]&&p[0]<=b[1]&&p[1]>=b[2]&&p[1]<=b[3];
-  const harbourToTown=(within(start,inLee)&&within(end,inHarl))||(within(end,inLee)&&within(start,inHarl));
-  const nearTerschelling=(p)=>within(p,[53.33,53.48,5.13,5.62]);
-  if(((within(start,inLee)||within(start,inHarl))&&nearTerschelling(end))||((within(end,inLee)||within(end,inHarl))&&nearTerschelling(start))){
-    throw new Error('Plan Leeuwarden–Harlingen apart. Voor het Wad geeft VMMS hier geen routeschets; gebruik de actuele Waddenkaart en getijgegevens.');
-  }
   try{
-    const r=getPlanningRouter(router,harbourToTown).route(startRD,endRD,vessel,{maxAccess:MAX_ACCESS});
-    if(harbourToTown&&r.lengthM>55000)throw new Error('De planner vindt met deze maten geen korte route tussen Leeuwarden en Harlingen. Controleer de oostelijke uitvaart en het Van Harinxmakanaal met de beheerder voordat je gaat.');
-
+    const r=getPlanningRouter(router,westTrip,wantsWad).route(startRD,endRD,vessel,{maxAccess:MAX_ACCESS});
+    const wadM=r.sections.reduce((sum,section)=>sum+(section.onWad?section.lengthM:0),0);
+    if(wantsWad&&!wadM)throw new Error('Geen aaneengesloten Wad-schets via Harlingen en de Slenk.');
+    if(westTrip&&r.lengthM-wadM>55000)throw new Error('De planner vindt met deze maten geen korte route tussen Leeuwarden en Harlingen. Controleer de oostelijke uitvaart en het Van Harinxmakanaal met de beheerder voordat je gaat.');
     if(!(r.lengthM>=10))throw new Error('Vertrek en bestemming liggen bij hetzelfde punt op de vaarweg.');
     return {coordinates:r.coords.map(toLL),lengthM:r.lengthM,offsets:[r.origin.distance,r.destination.distance],
+      sections:r.sections.map(part=>({onWad:part.onWad,coordinates:part.coords.map(toLL),lengthM:part.lengthM})),
+      wadM,wadSource:wantsWad?WAD_SOURCE:null,sectionIds:r.edges.map(edge=>router.data.edges.sectionId[edge]),
       bridges:r.bridges.length,locks:r.locks.length,delay:delayCounts(r),dimensionCount:Object.keys(vessel).length};
   }catch(error){
     if(error instanceof TooFarError)throw new Error('Een punt ligt te ver van een bruikbare vaarweg. Tik bij het water en probeer opnieuw.');
-    if(error instanceof NoRouteError)throw new Error('Geen aaneengesloten route in de netwerkdata voor deze punten en opgegeven maten.');
+    if(error instanceof NoRouteError)throw new Error(wantsWad?'Geen aaneengesloten route via Harlingen en de Slenk met de opgegeven maten. Laat ingevulde maten staan; bekijk zo nodig de losse Wad-schets zonder maatcontrole.':'Geen aaneengesloten route in de netwerkdata voor deze punten en opgegeven maten.');
     throw error;
   }
+}
+export function wadPreview(router,project){
+  const route=routeWith(router,project,HARBOUR_SEA_REFERENCE,WEST_HARBOUR_REFERENCE,{});
+  return {...route,preview:true};
 }
 let loading;
 export function loadRouter(){
