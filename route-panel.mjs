@@ -1,4 +1,5 @@
 import {DATA_DATE,isDutchPoint,normalizeVessel,routeWith,loadRouter} from './route-engine.mjs';
+import {estimateTrip} from './route-time.mjs';
 import {MAX_AIS_AGE,signalKEndpoint,readOwnAis} from './ais-source.mjs';
 
 const KEY='vmms_route_departure_v1',AIS='vmms_ais_source_v1';
@@ -31,20 +32,37 @@ function mount(root,map){
       <button type="submit" class="btn secondary">Zoek plaats</button>
     </form>
     <div data-place-results role="status"></div>
-    <details><summary>Scheepsmaten (optioneel voor een schets)</summary>
+    <details open><summary>Scheepsmaten</summary>
       <div class="vmms-route-dims">
         <label>Lengte (m) <input data-length inputmode="decimal"></label>
         <label>Breedte (m) <input data-beam inputmode="decimal"></label>
         <label>Diepgang (m) <input data-draught inputmode="decimal"></label>
         <label>Hoogte boven water (m) <input data-air-draught inputmode="decimal"></label>
       </div>
-      <small>Bekende maten worden meegenomen. Onbekende grenzen, stremmingen, waterstanden en bedieningstijden zijn hiermee niet gecontroleerd.</small>
+      <small>Vul de maten in die je kent, bijvoorbeeld alleen hoogte boven water. Onbekende maten, grenzen, stremmingen, waterstanden en bedieningstijden zijn hiermee niet gecontroleerd.</small>
     </details>
     <div class="vmms-plotter-actions">
       <button type="button" class="btn" data-calculate>Bereken routeschets</button>
       <button type="button" class="btn secondary" data-clear-route>Wis route</button>
     </div>
     <p data-route-result role="status"></p>
+    <details open><summary>Vaartijd schatten</summary>
+      <p>Na een routeschets vult VMMS afstand en geschatte aantallen in. Zonder route kun je ze ook zelf invullen. Tel alleen de bruggen mee die je moet laten openen.</p>
+      <form data-eta>
+        <div class="vmms-route-dims">
+          <label>Vaarafstand (km) <input name="distance" inputmode="decimal" required></label>
+          <label>Gemiddeld varend (km/u) <input name="speed" inputmode="decimal" required placeholder="Bijv. 8"></label>
+          <label>Brugopeningen (aantal) <input name="bridges" inputmode="numeric" required></label>
+          <label>Wachten per brug (min) <input name="bridgeMinutes" inputmode="decimal" placeholder="Bijv. 10"></label>
+          <label>Schuttingen (aantal) <input name="locks" inputmode="numeric" required></label>
+          <label>Per schutting incl. wachten (min) <input name="lockMinutes" inputmode="decimal" placeholder="Bijv. 25"></label>
+          <label>Extra wachttijd (min) <input name="extra" inputmode="decimal"></label>
+        </div>
+        <button type="submit" class="btn secondary">Bereken vaartijd</button>
+      </form>
+      <p data-eta-result role="status"></p>
+      <small>Een raming op jouw aannames. Brugbediening, stremmingen, waterstand en getij worden niet live gecontroleerd. Zonder bediening kan wachten veel langer duren.</small>
+    </details>
     <small>Alleen ter voorbereiding. Vaarwegnet: FIS/Rijkswaterstaat, momentopname ${DATA_DATE}. Lees de actuele brug- en sluisinformatie en gebruik OpenCPN voor navigatie.</small>
     <details><summary>Scheeps-AIS verbinden via Signal K</summary>
       <p>Gebruik het lokale Signal K-adres (bijv. http://localhost:3000) en de exacte bronnaam van de eigen AIS-positie in de Signal K Data Browser ($source). De verbinding is alleen-lezen. Staat de AIS uit, of is er geen verse eigen positie, dan wordt dat hieronder gemeld.</p>
@@ -57,6 +75,19 @@ function mount(root,map){
     </details>
     <p data-ais-status role="status">AIS niet ingesteld.</p>`;
   const el=k=>node.querySelector('[data-'+k+']'), origin=el('origin'), selections=el('selections'), result=el('route-result');
+  const eta=el('eta'),etaStatus=el('eta-result');
+  const duration=(minutes)=>{const rounded=Math.round(minutes),hours=Math.floor(rounded/60),rest=rounded%60;return hours?hours+' u'+(rest?' '+rest+' min':''):rest+' min';};
+  const etaFields=['distance','bridges','locks'];
+  let etaAuto={};
+  eta.onsubmit=event=>{
+    event.preventDefault();
+    try{
+      const trip=estimateTrip(Object.fromEntries(new FormData(eta)));
+      etaStatus.textContent='Totaal circa '+duration(trip.total)+' · varen '+duration(trip.underway)+
+        ' · bruggen '+duration(trip.bridgeWait)+' · schutten '+duration(trip.lockWait)+(trip.extra?' · extra '+duration(trip.extra):'')+'.';
+    }catch(error){etaStatus.textContent=error.message;}
+  };
+  eta.oninput=()=>{etaStatus.textContent='';};
   const cover=L.latLngBounds([50.4,2.7],[54.1,7.7]);
   const privateStart=getPrivateDeparture();
   const prior=read(KEY,null);
@@ -86,6 +117,8 @@ function mount(root,map){
   function invalidate(clearText=true){
     serial++;
     line?.remove();line=null;
+    for(const key of etaFields)if(etaAuto[key]!==undefined&&eta.elements[key].value===etaAuto[key])eta.elements[key].value='';
+    etaAuto={};etaStatus.textContent='';
     el('calculate').disabled=false;
     if(clearText)result.textContent='';
   }
@@ -200,10 +233,14 @@ function mount(root,map){
       const route=routeWith(router,window.proj4,start.point,end,vessel);
       line=L.polyline(route.coordinates,{color:'#832ff1',weight:5,dashArray:'10 8'}).addTo(map);
       map.fitBounds(line.getBounds(),{padding:[24,24],maxZoom:17});
+      etaAuto={distance:(route.lengthM/1000).toFixed(2),bridges:String(route.delay.bridges),locks:String(route.delay.locks)};
+      for(const key of etaFields)eta.elements[key].value=etaAuto[key];
+      etaStatus.textContent='Voorstel uit kaartdata: '+etaAuto.bridges+' beweegbare bruggen buiten sluizen en '+etaAuto.locks+' sluizen. Pas de aantallen aan op je planning.';
+
       result.textContent='Routeschets: '+(route.lengthM/1000).toLocaleString('nl-NL',{maximumFractionDigits:1})+
         ' km. In deze data: '+route.bridges+' brug(gen), '+route.locks+' sluis/sluizen. Afstand van gekozen punten tot de vaarlijn: '+
         route.offsets.map(n=>Math.round(n)+' m').join(' / ')+'. Vertrek: '+start.label+'. '+
-        (route.dimensionsApplied?'Bekende afmetingen zijn gefilterd; controleer onbekende grenzen zelf.':'Scheepsmaten niet gecontroleerd.');
+        (route.dimensionCount?route.dimensionCount+' ingevulde maat/maten gefilterd met kaartdata; controleer ontbrekende maten en onbekende grenzen zelf.':'Scheepsmaten niet gecontroleerd.');
     }catch(error){if(alive&&job===serial)result.textContent=error.message||'Routeschets niet beschikbaar.';}
     finally{if(alive&&job===serial)el('calculate').disabled=false;}
   };

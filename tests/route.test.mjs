@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {gunzipSync} from 'node:zlib';
 import {runInNewContext} from 'node:vm';
-import {Router} from '../vendor/dutch-waterways/router.mjs';
-import {normalizeVessel,routeWith} from '../route-engine.mjs';
+import {delayCounts,estimateTrip} from '../route-time.mjs';
+import {createRouter,normalizeVessel,routeWith} from '../route-engine.mjs';
 import {readOwnAis,signalKEndpoint,MAX_AIS_AGE} from '../ais-source.mjs';
 import proj4 from '../vendor/proj4/proj4.js';
 
 const network = JSON.parse(gunzipSync(Buffer.concat(Array.from({length:5},(_,i)=>
   readFileSync(new URL('../waterway-data/fis-v20261201-'+i+'.bin',import.meta.url))))));
-const router = new Router(network);
+const router = createRouter(network);
 const testStart = [53.187362,5.431208]; // Harlingen: public city/water test, not a berth.
 const testEnd = [53.18578,5.54724]; // Franeker.
 
@@ -19,12 +19,13 @@ test('route volgt het FIS-netwerk, geen rechte lijn',()=>{
   assert.ok(route.lengthM>7000&&route.lengthM<16000);
   assert.ok(route.coordinates.length>20);
   assert.ok(route.offsets.every(n=>n<150));
-  assert.equal(route.dimensionsApplied,false);
+  assert.equal(route.dimensionCount,0);
 });
 test('buiten dekking, punten op het land en onvolledige bootmaten worden niet goedgekeurd',()=>{
   assert.throws(()=>routeWith(router,proj4,testStart,[48.8,2.4],{}),/Nederlandse vaarweg/);
   assert.throws(()=>routeWith(router,proj4,testStart,[53.231,5.815],{}),/te ver|Geen aaneengesloten/);
-  assert.throws(()=>normalizeVessel({length:'27,4',beam:'5,12'}),/alle vier/);
+  assert.deepEqual(normalizeVessel({airDraught:'3,80'}),{airDraught:3.8});
+  assert.throws(()=>normalizeVessel({beam:'onbekend'}),/scheepsmaten/);
   assert.deepEqual(normalizeVessel({length:'27,4',beam:'5,12',draught:'1',airDraught:'4.5'}),{length:27.4,beam:5.12,draught:1,airDraught:4.5});
 });
 test('Signal K leest alleen lokale HTTP-loopback of lokaal HTTPS zonder credentials',()=>{
@@ -65,4 +66,28 @@ test('tuigage kan aan en uit zonder de opgeslagen objectstatus te wijzigen',()=>
   assert.equal(module.status(mast,true),'Actief');
   assert.equal(module.status({...mast,status:'Buiten gebruik'},true),'Buiten gebruik');
   assert.equal(mast.status,'Gepland');
+});
+
+test('Leeuwarden naar Harlingen: geen route door de Zuiderstadsgracht of een stilzwijgende lange omweg met hoogte',()=>{
+  const publicStart=[53.2024,5.80305];
+  const result=routeWith(router,proj4,publicStart,testStart,{});
+  assert.ok(result.lengthM>35000&&result.lengthM<38000);
+  assert.throws(()=>routeWith(router,proj4,publicStart,testStart,{airDraught:3.8}),/geen korte route|Geen aaneengesloten/);
+  assert.throws(()=>routeWith(router,proj4,publicStart,testStart,{beam:5.12,airDraught:3.8}),/breedte van 5,05 m/);
+  assert.throws(()=>routeWith(router,proj4,publicStart,[53.35934,5.21749],{}),/Plan Leeuwarden–Harlingen apart/);
+});
+test('vaartijd telt varen, openen, schutten en extra wachten op',()=>{
+  assert.deepEqual(estimateTrip({distance:'36',speed:'8',bridges:'5',bridgeMinutes:'10',locks:'1',lockMinutes:'25',extra:'15'}),
+    {underway:270,bridgeWait:50,lockWait:25,extra:15,total:360});
+  assert.throws(()=>estimateTrip({distance:'36',speed:'8',bridges:'1',locks:'0'}),/minuten per brugopening/);
+  assert.throws(()=>estimateTrip({distance:'36',speed:'0',bridges:'0',locks:'0'}),/Ongeldige waarde/);
+  assert.throws(()=>estimateTrip({distance:'36',speed:'8',bridges:'1,5',locks:'0'}),/hele aantallen/);
+});
+test('een bewegende sluisbrug wordt niet extra bovenop de schutting geteld',()=>{
+  const route={locks:[{index:1,name:'Sluis',atKm:3}],bridges:[
+    {index:2,name:'Brug buitenhoofd Sluis',atKm:3.01,movable:true},
+    {index:3,name:'Vaste brug',atKm:2,movable:false},
+    {index:4,name:'Bedienbare brug',atKm:4,movable:true},
+    {index:4,name:'Bedienbare brug',atKm:4,movable:true}]};
+  assert.deepEqual(delayCounts(route),{bridges:1,locks:1});
 });
