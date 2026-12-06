@@ -31,3 +31,8 @@
 .vmms-spotify-mini-info span{font-size:.9rem}
 .vmms-spotify-mini-controls{display:flex;flex-wrap:wrap;gap:.35rem}
 .vmms-spotify-mini .btn{min-height:44px}
+.vmms-spotify-favorites{display:flex;flex-wrap:wrap;gap:.45rem;margin-block:.6rem}
+.vmms-spotify-favorites[hidden]{display:none}
+.vmms-spotify-mini .vmms-spotify-favorites{flex-basis:100%;margin-block:0}
+.vmms-spotify-favorite{display:inline-flex;gap:.15rem;max-width:100%}
+.vmms-spotify-favorite .btn{overflow-wrap:anywhere;white-space:normal}

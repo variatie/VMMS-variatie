@@ -590,6 +590,7 @@ function unlockVmms(){
     const openDeparture=()=>{if(!document.body.classList.contains('security-locked'))navTo('plotter');};
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',openDeparture,{once:true});else openDeparture();
   }
+  if(location.hash.startsWith('#spotify-favorieten='))navTo('music');
   if(currentView==='assistant')window.VMMS_ASSISTANT_REFRESH?.();
   resetSecurityIdleTimer();
 }
@@ -2836,5 +2837,8 @@ if('serviceWorker' in navigator && location.protocol.startsWith('http')){
     .then(registration=>registration.update())
     .catch(()=>{});
 }
+window.addEventListener('hashchange',()=>{
+  if(location.hash.startsWith('#spotify-favorieten=')&&!document.body.classList.contains('security-locked'))navTo('music');
+});
 applyStoredTheme();initializeSecurity();
 })();
