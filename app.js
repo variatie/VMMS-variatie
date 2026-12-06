@@ -1,7 +1,7 @@
 
 (() => {
 'use strict';
-const VMMS_BUILD='4.4.9-jarvis-fotohulp-20261206';
+const VMMS_BUILD='4.4.10-vaarweer-20261206';
 const STORAGE_KEY='vmms_variatie_data_v1';
 const DRIVE_ENABLED_KEY='vmms_drive_enabled_v1';
 const DRIVE_FILE_ID_KEY='vmms_drive_file_id_v1';
@@ -1249,27 +1249,43 @@ function weatherDateLabel(date){
 function readWeatherCache(){
   try{return JSON.parse(localStorage.getItem(WEATHER_CACHE_KEY)||'null')}catch{return null}
 }
+function forecastLocationKey(){
+  return [Number(db.settings.weatherLatitude||53.2012),Number(db.settings.weatherLongitude||5.7999)].map(value=>value.toFixed(4)).join(',');
+}
 async function fetchWeatherForecast(force=false){
   const latitude=Number(db.settings.weatherLatitude||53.2012);
   const longitude=Number(db.settings.weatherLongitude||5.7999);
   const cache=readWeatherCache();
-  const cacheKey=`${latitude.toFixed(4)},${longitude.toFixed(4)}`;
-  if(!force&&cache&&cache.key===cacheKey&&Date.now()-cache.savedAt<WEATHER_CACHE_MS)return cache.data;
+  const cacheKey=forecastLocationKey();
+  if(!force&&cache&&cache.key===cacheKey&&Array.isArray(cache.data?.hourly?.visibility)&&Date.now()-cache.savedAt<WEATHER_CACHE_MS)return cache.data;
 
   const params=new URLSearchParams({
     latitude:String(latitude),longitude:String(longitude),
     current:'temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_gusts_10m',
-    hourly:'temperature_2m,relative_humidity_2m,precipitation_probability,precipitation,weather_code,wind_speed_10m,wind_gusts_10m',
+    hourly:'temperature_2m,relative_humidity_2m,precipitation_probability,precipitation,weather_code,wind_speed_10m,wind_gusts_10m,wind_direction_10m,visibility',
     daily:'weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,sunrise,sunset',
     timezone:'auto',forecast_days:'7',wind_speed_unit:'ms'
   });
   const response=await fetch('https://api.open-meteo.com/v1/forecast?'+params.toString(),{cache:'no-store'});
   if(!response.ok)throw new Error('Weersverwachting kon niet worden opgehaald.');
   const data=await response.json();
-  localStorage.setItem(WEATHER_CACHE_KEY,JSON.stringify({key:cacheKey,savedAt:Date.now(),data}));
+  if(!data.daily?.time?.length||!data.hourly?.time?.length)throw new Error('Geen bruikbare weersverwachting ontvangen.');
+  try { localStorage.setItem(WEATHER_CACHE_KEY,JSON.stringify({key:cacheKey,savedAt:Date.now(),data})); } catch {}
   return data;
 }
-function renderWeatherForecast(data){
+function sailingWeatherCard(){
+  return `<details class="weather-vaarweer-card" data-vaarweer>
+      <summary class="weather-advice"><span class="weather-advice-icon" aria-hidden="true">⚓</span><span><b>Varen</b><small>Wind, vlagen en zicht</small></span></summary>
+      <div data-vaarweer-content></div>
+    </details>`;
+}
+function mountSailingWeather(host,data,options,open=false){
+  const card=host.querySelector('[data-vaarweer]');
+  if(!card)return;
+  card.open=open;
+  window.VMMS_VAARWEER?.mount(card.querySelector('[data-vaarweer-content]'),data,options);
+}
+function renderWeatherForecast(data,options={},open=false){
   const host=$('#weatherAdvicePanel');if(!host)return;
   const profiles=(data.daily?.time||[]).map((_,index)=>weatherDayProfile(data,index));
   const today=profiles[0];
@@ -1294,6 +1310,7 @@ function renderWeatherForecast(data){
         const item=weatherCategoryInfo(key),score=today.scores[key],level=weatherAdviceLevel(score);
         return `<div class="weather-advice ${level.key}"><span class="weather-advice-icon">${item.icon}</span><div><b>${esc(item.label)}</b><small>${esc(level.label)} · score ${score}/100</small></div></div>`;
       }).join('')}
+      ${sailingWeatherCard()}
     </div>
     <div class="weather-task-advice">
       <div class="section-title"><div><h3>Klusjes die vandaag passen</h3><small>Gebaseerd op het weer én open onderhoud in VMMS.</small></div></div>
@@ -1311,19 +1328,31 @@ function renderWeatherForecast(data){
       }).join('')}
     </div>
     <p class="weather-disclaimer">Modelverwachting en automatisch advies. Controleer vóór buitenwerk altijd de werkelijke wind, neerslag, ondergrond en veiligheid aan boord. Weerdata: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>.</p>`;
+  mountSailingWeather(host,data,options,open);
   $('#refreshWeather')?.addEventListener('click',()=>loadWeatherAdvice(true));
   $$('[data-object-page]',host).forEach(button=>button.addEventListener('click',()=>openObjectPage(button.dataset.objectPage)));
 }
 async function loadWeatherAdvice(force=false){
   const host=$('#weatherAdvicePanel');if(!host)return;
-  host.innerHTML='<div class="weather-loading"><span>🌦️</span><div><b>Weer en klusadvies laden…</b><small>Locatie: '+esc(db.settings.weatherLocationName||'Leeuwarden')+'</small></div></div>';
+  const open=Boolean(host.querySelector('[data-vaarweer]')?.open);
+  const location=db.settings.weatherLocationName||'Leeuwarden';
+  const key=forecastLocationKey();
+  const current=()=>$('#weatherAdvicePanel')===host&&forecastLocationKey()===key;
+  host.innerHTML='<div class="weather-loading"><span>🌦️</span><div><b>Weer en klusadvies laden…</b><small>Locatie: '+esc(location)+'</small></div></div>';
   try{
     const data=await fetchWeatherForecast(force);
-    if($('#weatherAdvicePanel'))renderWeatherForecast(data);
+    if(!current())return;
+    renderWeatherForecast(data,{location,savedAt:readWeatherCache()?.savedAt},open);
   }catch(error){
+    if(!current())return;
     const cache=readWeatherCache();
-    if(cache?.data){renderWeatherForecast(cache.data);toast('Offline: laatst opgeslagen weersverwachting getoond.')}
-    else host.innerHTML=`<div class="empty">Het weer kon niet worden geladen. Controleer internet of de locatie bij Instellingen.<br><small>${esc(error.message)}</small></div>`;
+    if(cache?.data&&cache.key===key){
+      renderWeatherForecast(cache.data,{location,savedAt:cache.savedAt,offline:true},open);
+      toast('Offline: laatst opgeslagen weersverwachting getoond.');
+    } else {
+      host.innerHTML=`<div class="empty">Het weer kon niet worden geladen. Controleer internet of de locatie bij Instellingen.<br><small>${esc(error.message)}</small></div><div class="weather-advice-grid">${sailingWeatherCard()}</div>`;
+      mountSailingWeather(host,null,{location,offline:true},open);
+    }
   }
 }
 async function saveWeatherLocation(event){
@@ -2834,7 +2863,7 @@ $('#editDialog').addEventListener('click',e=>{if(e.target===$('#editDialog'))clo
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredPrompt=e;$('#installBtn').hidden=false});
 $('#installBtn').onclick=async()=>{if(deferredPrompt){deferredPrompt.prompt();await deferredPrompt.userChoice;deferredPrompt=null;$('#installBtn').hidden=true}};
 if('serviceWorker' in navigator && location.protocol.startsWith('http')){
-  navigator.serviceWorker.register('service-worker.js?v=4.4.9-jarvis-fotohulp-20261206',{updateViaCache:'none'})
+  navigator.serviceWorker.register('service-worker.js?v=4.4.10-vaarweer-20261206',{updateViaCache:'none'})
     .then(registration=>registration.update())
     .catch(()=>{});
 }

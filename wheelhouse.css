@@ -36,3 +36,16 @@
 .vmms-spotify-mini .vmms-spotify-favorites{flex-basis:100%;margin-block:0}
 .vmms-spotify-favorite{display:inline-flex;gap:.15rem;max-width:100%}
 .vmms-spotify-favorite .btn{overflow-wrap:anywhere;white-space:normal}
+
+.weather-vaarweer-card{min-width:0}
+.weather-vaarweer-card[open]{grid-column:1/-1}
+.weather-vaarweer-card summary{cursor:pointer;min-height:44px}
+.weather-vaarweer-card summary small{display:block}
+.weather-vaarweer-card summary::marker{content:''}
+.weather-vaarweer{padding:.75rem}
+.weather-vaarweer-hours{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(9rem,100%),1fr));gap:.5rem}
+.weather-vaarweer-hours article{min-width:0;display:grid;align-content:start;gap:.22rem}
+.weather-vaarweer-check{font-weight:600}
+.weather-vaarweer .wheelhouse-links{display:flex;flex-wrap:wrap;gap:.5rem}
+.weather-vaarweer-card summary::after{content:'▾';margin-inline-start:auto}
+.weather-vaarweer-card[open] summary::after{content:'▴'}
