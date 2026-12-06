@@ -1,7 +1,7 @@
 
 (() => {
 'use strict';
-const VMMS_BUILD='4.4.3-stuurhut-20261206';
+const VMMS_BUILD='4.4.4-route-20261206';
 const STORAGE_KEY='vmms_variatie_data_v1';
 const DRIVE_ENABLED_KEY='vmms_drive_enabled_v1';
 const DRIVE_FILE_ID_KEY='vmms_drive_file_id_v1';
@@ -588,6 +588,10 @@ function unlockVmms(){
   securityBlockedUntil=0;
   securityMessage('');
   initializeVmms();
+  if(location.hash.startsWith('#vertrek=')){
+    const openDeparture=()=>{if(!document.body.classList.contains('security-locked'))navTo('plotter');};
+    if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',openDeparture,{once:true});else openDeparture();
+  }
   if(currentView==='assistant')window.VMMS_ASSISTANT_REFRESH?.();
   resetSecurityIdleTimer();
 }
@@ -595,6 +599,7 @@ function lockVmms(message=''){
   clearTimeout(securityIdleTimer);
   clearTimeout(driveSyncTimer);
   window.VMMS_PLOTTER?.unmount();
+  window.VMMS_COMPACT_MUSIC?.reset();
   sessionStorage.removeItem(SECURITY_SESSION_KEY);
   sessionStorage.removeItem('vmms_assistant_history_v1');
   $('#view-assistant')?.replaceChildren();
@@ -923,10 +928,15 @@ function dayDiff(target){
   const now=new Date();now.setHours(0,0,0,0);target=new Date(target);target.setHours(0,0,0,0);
   return Math.ceil((target-now)/86400000);
 }
+const riggingModule=()=>window.VMMS_RIGGING;
+const riggingOnboard=()=>db.settings.riggingOnboard===true;
+const objectVisible=object=>riggingModule()?.visible(object,riggingOnboard())??true;
+const effectiveObjectStatus=object=>riggingModule()?.status(object,riggingOnboard())??object?.status;
+
 function maintenanceState(m){
   if(m.applicable===false)return {status:'Niet van toepassing',rank:10};
   const o=objectById(m.objectId);
-  if(!o||o.status!=='Actief')return {status:'Niet actief',rank:9};
+  if(!o||effectiveObjectStatus(o)!=='Actief')return {status:'Niet actief',rank:9};
   const ih=num(m.intervalHours), im=num(m.intervalMonths), idays=num(m.intervalDays);
   const needsMeter=ih>0, needsDate=im>0||idays>0;
   if((needsMeter && (m.lastMeter===''||m.lastMeter==null)) || (needsDate && !m.lastDate)) return {status:'Nog invullen',rank:4};
@@ -1387,12 +1397,7 @@ async function loadSmartDayPlan(hours){
 }
 function saveDayPlanHours(){const hours=Math.max(.5,num($('#dayPlanHours')?.value)||4);localStorage.setItem(DAY_PLAN_KEY,String(hours));db.settings.dayPlanHours=hours;saveData();loadSmartDayPlan(hours)}
 
-function renderMusic(){
-  $('#view-music').innerHTML=`<section class="card"><h3>Spotify in de stuurhut</h3>
-    <p>Open de officiële Spotify-webspeler in een apart venster of tabblad. VMMS blijft open voor onderhoud en kaarten.</p>
-    <a class="btn" href="https://open.spotify.com/" target="_blank" rel="noopener noreferrer">Open Spotify</a>
-    <p class="muted">Voor de Spotify-webspeler heb je internet nodig. Als Firefox om beveiligde inhoud vraagt, zie <a href="https://support.spotify.com/article/web-player-help/" target="_blank" rel="noopener noreferrer">Spotify-hulp</a>.</p></section>`;
-}
+function renderMusic(){window.VMMS_COMPACT_MUSIC?.mount($('#view-music'));}
 
 function renderDashboard(){
   const {rows,counts,health}=maintenanceStats();
@@ -1419,7 +1424,7 @@ function renderDashboard(){
   const generator=quickMeterObject('OBJ0013','Generator');
   $('#view-dashboard').innerHTML=`
   <section class="card vmms-launchpad" aria-label="Stuurhut">
-    <div class="section-title"><h3>Stuurhut Variatie</h3></div>
+    <div class="section-title"><h3>Stuurhut Variatie</h3><a href="over-variatie.html">Over de Variatie</a></div>
     <div class="vmms-launch-grid">
       <button type="button" class="btn" data-view="plotter">Varen<small>Kaart en browserlocatie</small></button>
       <button type="button" class="btn secondary" id="wheelhouseWeather">Weer<small>Verwachting en klusadvies</small></button>
@@ -1450,7 +1455,7 @@ function renderDashboard(){
     <div class="card kpi info"><h3>Gezondheidsscore</h3><strong>${health}%</strong><div class="muted">${counts['Nog invullen']} taken nog invullen</div></div>
   </div>
   <div class="grid kpis" style="margin-top:16px">
-    <div class="card kpi info"><h3>Objecten</h3><strong>${db.objects.length}</strong><div class="muted">in het register</div></div>
+    <div class="card kpi info"><h3>Objecten</h3><strong>${db.objects.filter(objectVisible).length}</strong><div class="muted">in het register</div></div>
     <div class="card kpi info"><h3>Werkbonnen</h3><strong>${db.workOrders.length}</strong><div class="muted">in het logboek</div></div>
     <div class="card kpi info"><h3>Kosten ${year}</h3><strong style="font-size:24px">${money(yearCost)}</strong><div class="muted">arbeid en materiaal</div></div>
     <div class="card kpi info"><h3>Foto's</h3><strong>${photoLibraryStats().total}</strong><div class="muted">originelen in Drive</div></div>
@@ -1562,7 +1567,7 @@ function renderWorkOrder(){
   workOrderDraftPhotos=[];selectedWorkOrderMaintenanceIds=new Set();
   const paintPrefill=paintWorkOrderPrefill;
   const selectedObject=prefillWorkOrderObjectId||(paintPrefill?.objectId||'');prefillWorkOrderObjectId='';
-  const objectOpts=db.objects.filter(o=>o.status!=='Buiten gebruik').map(o=>`<option value="${esc(o.id)}" ${o.id===selectedObject?'selected':''}>${esc(o.id)} · ${esc(o.name)}</option>`).join('');
+  const objectOpts=db.objects.filter(o=>objectVisible(o)&&o.status!=='Buiten gebruik').map(o=>`<option value="${esc(o.id)}" ${o.id===selectedObject?'selected':''}>${esc(o.id)} · ${esc(o.name)}</option>`).join('');
   const projectOpts=db.projects.map(p=>`<option value="${esc(p.id)}">${esc(p.id)} · ${esc(p.name)}</option>`).join('');
   $('#view-workorder').innerHTML=`<div class="note">Selecteer één of meerdere onderhoudstaken van hetzelfde object. De checklist en onderhoudshistorie worden automatisch bijgewerkt.</div><div class="card" style="max-width:980px"><div class="section-title"><h3>Nieuwe werkbon</h3><span class="muted">Wordt direct opgeslagen en gesynchroniseerd</span></div><form id="workOrderForm" class="form-grid">
   <label>Datum<input type="date" name="date" value="${todayISO()}" required></label><label>Type werk<select name="type" required><option value="">Kies...</option>${['Gepland onderhoud','Reparatie','Storing','Inspectie','Project','Vrij werk'].map(x=>`<option>${x}</option>`).join('')}</select></label>
@@ -1595,6 +1600,11 @@ function drawWorkOrderMaintenanceOptions(){
   const host=$('#woMaintenanceList');if(!host)return;
   const objectId=$('#woObject')?.value||'';
   if(!objectId){host.innerHTML='<div class="empty">Kies eerst een object.</div>';updateSelectedMaintenanceCount();return}
+  if(effectiveObjectStatus(objectById(objectId))==='Gepland'){
+    selectedWorkOrderMaintenanceIds.clear();
+    host.innerHTML='<div class="empty">Dit object is nog niet aan boord. Je kunt wel een vrije projectwerkbon maken; onderhoud wordt beschikbaar zodra je het object actief zet.</div>';
+    updateSelectedMaintenanceCount();return;
+  }
   const query=($('#woMaintenanceSearch')?.value||'').toLowerCase();
   const filter=$('#woMaintenanceStatus')?.value||'';
   const rows=db.maintenance.filter(m=>m.objectId===objectId&&m.applicable!==false).map(m=>({...m,selection:maintenanceSelectionStatus(m)}))
@@ -1628,8 +1638,9 @@ function updateWorkOrderMaintenance(){
 async function submitWorkOrder(event){
   event.preventDefault();const form=event.currentTarget,formData=new FormData(form);
   const objectId=formData.get('objectId'),free=String(formData.get('description')||'').trim();
-  const object=objectById(objectId);const maintenanceIds=[...selectedWorkOrderMaintenanceIds];
-  const tasks=maintenanceIds.map(maintenanceById).filter(m=>m&&m.objectId===objectId&&m.applicable!==false);
+  const object=objectById(objectId);if(!object||!objectVisible(object)){toast('Kies een zichtbaar object.');return}
+  const maintenanceIds=[...selectedWorkOrderMaintenanceIds];
+  const tasks=maintenanceIds.map(maintenanceById).filter(m=>m&&m.objectId===objectId&&m.applicable!==false&&effectiveObjectStatus(object)!=='Gepland');
   if(tasks.length!==maintenanceIds.length){toast('De onderhoudsselectie bevat een ongeldige taak. Kies de taken opnieuw.');return}
   if(!tasks.length&&!free){toast('Selecteer onderhoud of vul een omschrijving in.');return}
   const taskNames=tasks.map(task=>task.task);
@@ -1652,27 +1663,31 @@ async function submitWorkOrder(event){
   toast(`Werkbon ${workOrder.id} verwerkt met ${tasks.length} onderhoudstaak${tasks.length===1?'':'en'}${workOrder.photos.length?` en ${workOrder.photos.length} foto('s)`:''}`);
 }
 function renderObjects(){
-  const systems=unique(db.objects.map(o=>o.system));
+  const visibleObjects=db.objects.filter(objectVisible);
+  const systems=unique(visibleObjects.map(o=>o.system));
   $('#view-objects').innerHTML=`
   <div class="card">
     <div class="section-title"><h3>Objectenregister · ${db.objects.length}</h3><button class="btn" id="addObjectBtn">Object toevoegen</button></div>
-    <div class="filters"><input id="objectSearch" placeholder="Zoek naam, ID of locatie"><select id="objectSystem"><option value="">Alle systemen</option>${systems.map(x=>`<option>${esc(x)}</option>`).join('')}</select><select id="objectStatus"><option value="">Alle statussen</option>${unique(db.objects.map(o=>o.status)).map(x=>`<option>${esc(x)}</option>`).join('')}</select></div>
+    <label class="vmms-planned-toggle"><input type="checkbox" id="riggingOnboard" ${riggingOnboard()?'checked':''}> Tuigage aan boord</label>
+    <p class="muted">Zet aan na montage. Mast en tuigage verschijnen dan in het register en onderhoud; bestaande gegevens blijven bewaard.</p>
+    <div class="filters"><input id="objectSearch" placeholder="Zoek naam, ID of locatie"><select id="objectSystem"><option value="">Alle systemen</option>${systems.map(x=>`<option>${esc(x)}</option>`).join('')}</select><select id="objectStatus"><option value="">Alle statussen</option>${unique(visibleObjects.map(effectiveObjectStatus)).map(x=>`<option>${esc(x)}</option>`).join('')}</select></div>
     <div class="table-wrap"><table><thead><tr><th>ID</th><th>Naam</th><th>Systeem</th><th>Locatie</th><th>Status</th><th>Prioriteit</th><th>Teller</th><th></th></tr></thead><tbody id="objectsBody"></tbody></table></div>
   </div>`;
+  $('#riggingOnboard').onchange=event=>{db.settings.riggingOnboard=event.target.checked;saveData();renderObjects();toast(riggingOnboard()?'Tuigage zichtbaar en onderhoud geactiveerd':'Tuigage verborgen; bestaande gegevens bewaard')};
   $('#objectSearch').addEventListener('input',drawObjects);$('#objectSystem').addEventListener('change',drawObjects);$('#objectStatus').addEventListener('change',drawObjects);
   $('#addObjectBtn').addEventListener('click',()=>openObjectDialog());
   drawObjects();
 }
 function drawObjects(){
   const q=($('#objectSearch')?.value||'').toLowerCase(),sys=$('#objectSystem')?.value||'',st=$('#objectStatus')?.value||'';
-  const rows=db.objects.filter(o=>(!q||[o.id,o.name,o.location,o.brand,o.model].join(' ').toLowerCase().includes(q))&&(!sys||o.system===sys)&&(!st||o.status===st));
-  $('#objectsBody').innerHTML=rows.map(o=>`<tr><td><b>${esc(o.id)}</b></td><td>${esc(o.name)}<br><small class="muted">${esc([o.brand,o.model].filter(Boolean).join(' '))}</small></td><td>${esc(o.system)}</td><td>${esc(o.location)}</td><td>${statusPill(o.status==='Actief'?'Goed':o.status==='Gepland'?'Binnenkort':'Niet actief')}</td><td>${esc(o.priority)}</td><td>${o.meter!==''?esc(o.meter)+' '+esc(o.meterUnit):'—'}</td><td><div class="row-actions"><button class="icon-btn open-object" data-id="${esc(o.id)}">Open</button><button class="icon-btn edit-object" data-id="${esc(o.id)}">Bewerk</button></div></td></tr>`).join('')||'<tr><td colspan="8" class="empty">Geen objecten gevonden.</td></tr>';
+  const rows=db.objects.filter(o=>objectVisible(o)&&(!q||[o.id,o.name,o.location,o.brand,o.model].join(' ').toLowerCase().includes(q))&&(!sys||o.system===sys)&&(!st||effectiveObjectStatus(o)===st));
+  $('#objectsBody').innerHTML=rows.map(o=>`<tr><td><b>${esc(o.id)}</b></td><td>${esc(o.name)}<br><small class="muted">${esc([o.brand,o.model].filter(Boolean).join(' '))}</small></td><td>${esc(o.system)}</td><td>${esc(o.location)}</td><td>${statusPill(effectiveObjectStatus(o)==='Actief'?'Goed':effectiveObjectStatus(o)==='Gepland'?'Binnenkort':'Niet actief')}</td><td>${esc(o.priority)}</td><td>${o.meter!==''?esc(o.meter)+' '+esc(o.meterUnit):'—'}</td><td><div class="row-actions"><button class="icon-btn open-object" data-id="${esc(o.id)}">Open</button><button class="icon-btn edit-object" data-id="${esc(o.id)}">Bewerk</button></div></td></tr>`).join('')||'<tr><td colspan="8" class="empty">Geen objecten gevonden.</td></tr>';
   $$('.open-object').forEach(b=>b.addEventListener('click',()=>openObjectPage(b.dataset.id)));$$('.edit-object').forEach(b=>b.addEventListener('click',()=>openObjectDialog(b.dataset.id)));
 }
 
 function openObjectPage(id){currentObjectId=id;navTo('objectdetail')}
 function renderObjectDetail(){
-  const o=objectById(currentObjectId);if(!o){$('#view-objectdetail').innerHTML='<div class="empty">Object niet gevonden.</div>';return}
+  const o=objectById(currentObjectId);if(!o||!objectVisible(o)){$('#view-objectdetail').innerHTML='<div class="empty">Object niet gevonden.</div>';return}
   $('#pageTitle').textContent=o.name;const maint=db.maintenance.filter(m=>m.objectId===o.id).map(m=>({...m,state:maintenanceState(m)})).sort((a,b)=>a.state.rank-b.state.rank);const orders=db.workOrders.filter(w=>w.objectId===o.id).sort((a,b)=>String(b.date).localeCompare(String(a.date)));const manuals=(db.manuals||[]).filter(m=>(m.objectIds||[]).includes(o.id));const photos=orders.flatMap(w=>(w.photos||[]).map(p=>({...p,workOrderId:w.id,date:w.date})));
   $('#view-objectdetail').innerHTML=`<div class="object-detail-hero card"><div><button class="btn secondary small" data-view="objects">← Objecten</button><span class="meter-label">${esc(o.id)} · ${esc(o.system)}</span><h3>${esc(o.name)}</h3><p>${esc([o.brand,o.model,o.location].filter(Boolean).join(' · '))}</p></div><div class="object-meter"><span>${esc(o.meterUnit||'Teller')}</span><b>${o.meter!==''?esc(o.meter):'—'}</b><button class="btn small" id="objectNewWorkOrder">Nieuwe werkbon</button></div></div>
   <div class="grid kpis"><div class="card kpi info"><h3>Onderhoudstaken</h3><strong>${maint.length}</strong></div><div class="card kpi ${maint.some(m=>m.state.rank<=2)?'bad':'good'}"><h3>Aandacht</h3><strong>${maint.filter(m=>m.state.rank<=3).length}</strong></div><div class="card kpi info"><h3>Werkbonnen</h3><strong>${orders.length}</strong></div><div class="card kpi info"><h3>Kosten</h3><strong style="font-size:22px">${money(orders.reduce((a,w)=>a+workOrderCost(w),0))}</strong></div></div>
@@ -1691,7 +1706,7 @@ function openObjectDialog(id=''){
     <label>Type<input name="type" value="${esc(o.type)}"></label>
     <label>Systeem<select name="system">${unique([...db.objects.map(x=>x.system),'Hoofdmotor','Electra binnen','Electra buiten','Staal buiten','Water & sanitair','Verwarming','Veiligheid','Interieur']).map(x=>`<option ${x===o.system?'selected':''}>${esc(x)}</option>`).join('')}</select></label>
     <label>Locatie<input name="location" value="${esc(o.location)}"></label>
-    <label>Status<select name="status">${['Actief','Gepland','Reserve','Buiten gebruik'].map(x=>`<option ${x===o.status?'selected':''}>${x}</option>`).join('')}</select></label>
+    <label>Status<select name="status">${['Actief','Gepland','Reserve','Buiten gebruik'].map(x=>`<option value="${x}" ${x===o.status?'selected':''}>${x==='Gepland'?'Gepland / nog niet aan boord':x}</option>`).join('')}</select></label>
     <label>Merk<input name="brand" value="${esc(o.brand)}"></label>
     <label>Model<input name="model" value="${esc(o.model)}"></label>
     <label>Prioriteit<select name="priority">${['Hoog','Normaal','Laag'].map(x=>`<option ${x===o.priority?'selected':''}>${x}</option>`).join('')}</select></label>
@@ -1801,12 +1816,12 @@ function renderManuals(){
 
 function renderBaselineSystem(system){
   const host=$('#baselineTaskList');if(!host)return;
-  const rows=db.maintenance.filter(m=>objectById(m.objectId)?.system===system).sort((a,b)=>String(objectById(a.objectId)?.name).localeCompare(String(objectById(b.objectId)?.name),'nl'));
+  const rows=db.maintenance.filter(m=>{const object=objectById(m.objectId);return effectiveObjectStatus(object)==='Actief'&&object.system===system;}).sort((a,b)=>String(objectById(a.objectId)?.name).localeCompare(String(objectById(b.objectId)?.name),'nl'));
   host.innerHTML=rows.map(m=>{const object=objectById(m.objectId);return `<div class="baseline-row" data-id="${esc(m.id)}"><div><b>${esc(object?.name||m.objectId)}</b><small>${esc(m.task)}</small></div><label>Toepassing<select class="baseline-applicable"><option value="1" ${m.applicable!==false?'selected':''}>Van toepassing</option><option value="0" ${m.applicable===false?'selected':''}>Niet van toepassing</option></select></label><label>Laatste datum<input class="baseline-date" type="date" value="${esc(normalizeDate(m.lastDate))}"></label><label>Teller<input class="baseline-meter" type="number" step="0.1" value="${esc(m.lastMeter)}" placeholder="${esc(object?.meter||'')}"></label></div>`}).join('')||'<div class="empty">Geen onderhoudstaken in dit systeem.</div>';
 }
 function openMaintenanceBaselineWizard(){
   const systems=unique(db.objects.map(o=>o.system));
-  openDialog('Onderhoudsnulmeting',`<div class="note"><b>Stap voor stap:</b> kies een systeem, vul de laatste bekende datum en tellerstand in en zet irrelevante taken op Niet van toepassing.</div><div class="baseline-toolbar"><label>Systeem<select id="baselineSystem">${systems.map(system=>`<option>${esc(system)}</option>`).join('')}</select></label><button class="btn secondary" id="baselineUseToday">Vandaag invullen waar leeg</button></div><div id="baselineTaskList" class="baseline-list"></div><div class="form-actions"><button class="btn secondary" id="baselineClose">Sluiten</button><button class="btn" id="baselineSave">Dit systeem opslaan</button></div>`);
+  openDialog('Onderhoudsnulmeting',`<div class="note"><b>Stap voor stap:</b> kies een systeem en vul alleen bekende datums en tellerstanden in. Geplande objecten komen erbij zodra jij ze actief zet.</div><div class="baseline-toolbar"><label>Systeem<select id="baselineSystem">${systems.map(system=>`<option>${esc(system)}</option>`).join('')}</select></label><button class="btn secondary" id="baselineUseToday">Vandaag invullen waar leeg</button></div><div id="baselineTaskList" class="baseline-list"></div><div class="form-actions"><button class="btn secondary" id="baselineClose">Sluiten</button><button class="btn" id="baselineSave">Dit systeem opslaan</button></div>`);
   const select=$('#baselineSystem');renderBaselineSystem(select.value);select.onchange=()=>renderBaselineSystem(select.value);
   $('#baselineUseToday').onclick=()=>{$$('.baseline-date').forEach(input=>{if(!input.value)input.value=todayISO()})};
   $('#baselineSave').onclick=()=>{const system=select.value;$$('.baseline-row').forEach(row=>{const m=maintenanceById(row.dataset.id);if(!m)return;m.applicable=row.querySelector('.baseline-applicable').value==='1';m.lastDate=row.querySelector('.baseline-date').value||'';const raw=row.querySelector('.baseline-meter').value;m.lastMeter=raw===''?'':num(raw)});saveData();renderBaselineSystem(system);toast('Nulmeting voor '+system+' opgeslagen')};
@@ -1823,16 +1838,19 @@ function renderMaintenance(){
     <div class="mayday-source-summary"><span><b>${db.maydayWiki?.sources?.length||0}</b> bronnen</span><span><b>${(window.MAYDAY_MAINTENANCE_DATA?.newTasks||[]).length||0}</b> aanvullende taken</span><span><b>${Object.keys(window.MAYDAY_MAINTENANCE_DATA?.taskUpdates||{}).length||0}</b> checklists uitgebreid</span></div>
   </div>
   <div class="card" style="margin-top:16px">
-    <div class="section-title"><h3>Onderhoudsplanning · ${db.maintenance.length} taken</h3><div class="section-actions"><button class="btn secondary" id="baselineWizardBtn">Onderhoudsnulmeting</button><button class="btn" id="addMaintenanceBtn">Taak toevoegen</button></div></div>
+    <div class="section-title"><h3>Onderhoudsplanning</h3><div class="section-actions"><button class="btn secondary" id="baselineWizardBtn">Onderhoudsnulmeting</button><button class="btn" id="addMaintenanceBtn">Taak toevoegen</button></div></div>
     <div class="filters"><input id="maintenanceSearch" placeholder="Zoek object, taak of bron"><select id="maintenanceSystem"><option value="">Alle systemen</option>${systems.map(x=>`<option>${esc(x)}</option>`).join('')}</select><select id="maintenanceStatus"><option value="">Alle statussen</option>${Object.keys(stats.counts).map(x=>`<option>${esc(x)}</option>`).join('')}</select><select id="maintenanceSource"><option value="">Alle bronnen</option><option value="MaydayWiki">MaydayWiki</option><option value="Fabrikant">Fabrikant</option><option value="VMMS">VMMS</option></select></div>
+    <label class="vmms-planned-toggle"><input type="checkbox" id="showPlannedMaintenance"> Toon ook gepland / nog niet aan boord</label>
+    <p class="muted">Geplande objecten hoef je niet in te vullen. Ga na montage naar Objecten en zet het onderdeel op Actief.</p>
     <div class="table-wrap"><table><thead><tr><th>ID</th><th>Object</th><th>Onderhoudstaak</th><th>Interval</th><th>Basis</th><th>Volgende grens</th><th>Status</th><th></th></tr></thead><tbody id="maintenanceBody"></tbody></table></div>
   </div>`;
-  $('#maintenanceSearch').addEventListener('input',drawMaintenance);$('#maintenanceSystem').addEventListener('change',drawMaintenance);$('#maintenanceStatus').addEventListener('change',drawMaintenance);$('#maintenanceSource').addEventListener('change',drawMaintenance);
+  $('#showPlannedMaintenance').addEventListener('change',drawMaintenance);$('#maintenanceSearch').addEventListener('input',drawMaintenance);$('#maintenanceSystem').addEventListener('change',drawMaintenance);$('#maintenanceStatus').addEventListener('change',drawMaintenance);$('#maintenanceSource').addEventListener('change',drawMaintenance);
   $('#maydaySourcesBtn').onclick=openMaydaySourcesDialog;$('#baselineWizardBtn').onclick=openMaintenanceBaselineWizard;$('#addMaintenanceBtn').onclick=()=>openMaintenanceDialog();drawMaintenance();
 }
 function drawMaintenance(){
   const q=($('#maintenanceSearch')?.value||'').toLowerCase(),sys=$('#maintenanceSystem')?.value||'',st=$('#maintenanceStatus')?.value||'',source=$('#maintenanceSource')?.value||'';
-  const rows=db.maintenance.map(m=>({m,o:objectById(m.objectId),s:maintenanceState(m)})).filter(x=>(!q||[x.m.id,x.m.task,x.m.note,x.m.sourcePage,x.m.basis,x.o?.name].join(' ').toLowerCase().includes(q))&&(!sys||x.o?.system===sys)&&(!st||x.s.status===st)&&(!source||String(x.m.basis||'').includes(source))).sort((a,b)=>a.s.rank-b.s.rank||String(a.o?.name).localeCompare(String(b.o?.name),'nl'));
+  const showPlanned=$('#showPlannedMaintenance')?.checked;
+  const rows=db.maintenance.map(m=>({m,o:objectById(m.objectId),s:maintenanceState(m)})).filter(x=>objectVisible(x.o)&&(showPlanned||effectiveObjectStatus(x.o)!=='Gepland')&&(!q||[x.m.id,x.m.task,x.m.note,x.m.sourcePage,x.m.basis,x.o?.name].join(' ').toLowerCase().includes(q))&&(!sys||x.o?.system===sys)&&(!st||x.s.status===st)&&(!source||String(x.m.basis||'').includes(source))).sort((a,b)=>a.s.rank-b.s.rank||String(a.o?.name).localeCompare(String(b.o?.name),'nl'));
   $('#maintenanceBody').innerHTML=rows.map(({m,o,s})=>`<tr><td><b>${esc(m.id)}</b></td><td>${esc(o?.name||m.objectId)}<br><small class="muted">${esc(o?.system||'')}</small></td><td>${esc(m.task)}${m.sourcePage?`<br><small class="muted">Bron: ${m.sourceUrl?`<a href="${esc(m.sourceUrl)}" target="_blank" rel="noopener">${esc(m.sourcePage)}</a>`:esc(m.sourcePage)}</small>`:''}</td><td>${m.intervalDays?esc(m.intervalDays)+' dag'+(num(m.intervalDays)===1?'':'en'):''}${m.intervalDays&&(m.intervalHours||m.intervalMonths)?' óf ':''}${m.intervalHours?esc(m.intervalHours)+' uur':''}${m.intervalHours&&m.intervalMonths?' óf ':''}${m.intervalMonths?esc(m.intervalMonths)+' maanden':''}</td><td><span class="source-label">${esc(m.basis||'VMMS')}</span><br>${confidenceBadge(m.confidence||'Middel')}</td><td>${s.nextDate?'📅 '+dateNL(s.nextDate):''}${s.nextDate&&s.nextMeter!=null?'<br>':''}${s.nextMeter!=null?'⏱ '+esc(s.nextMeter):''}</td><td>${statusPill(s.status)}</td><td><div class="row-actions"><button class="icon-btn edit-maintenance" data-id="${esc(m.id)}">Bewerk</button><button class="icon-btn toggle-maintenance" data-id="${esc(m.id)}">${m.applicable===false?'Aanzetten':'N.v.t.'}</button></div></td></tr>`).join('')||'<tr><td colspan="8" class="empty">Geen onderhoud gevonden.</td></tr>';
   $$('.edit-maintenance').forEach(b=>b.onclick=()=>openMaintenanceDialog(b.dataset.id));$$('.toggle-maintenance').forEach(b=>b.onclick=()=>toggleMaintenanceApplicable(b.dataset.id));
 }
@@ -1841,7 +1859,7 @@ function openMaintenanceDialog(id=''){
   openDialog(id?'Onderhoud bewerken':'Onderhoud toevoegen',`
   <form id="maintenanceForm" class="form-grid">
     <label>MNT ID<input name="id" value="${esc(m.id)}" ${id?'readonly':''} required></label>
-    <label>Object<select name="objectId" required><option value="">Kies...</option>${db.objects.map(o=>`<option value="${esc(o.id)}" ${o.id===m.objectId?'selected':''}>${esc(o.id)} · ${esc(o.name)}</option>`).join('')}</select></label>
+    <label>Object<select name="objectId" required><option value="">Kies...</option>${db.objects.filter(o=>objectVisible(o)||o.id===m.objectId).map(o=>`<option value="${esc(o.id)}" ${o.id===m.objectId?'selected':''}>${esc(o.id)} · ${esc(o.name)}</option>`).join('')}</select></label>
     <label class="span-2">Onderhoudstaak<input name="task" value="${esc(m.task)}" required></label>
     <label>Interval draaiuren<input type="number" min="0" step="1" name="intervalHours" value="${esc(m.intervalHours)}"></label>
     <label>Interval maanden<input type="number" min="0" step="1" name="intervalMonths" value="${esc(m.intervalMonths)}"></label>
@@ -2760,7 +2778,10 @@ function exportCsv(name,rows){
   download(name,'\ufeff'+[keys.map(q).join(';'),...rows.map(r=>keys.map(k=>q(r[k])).join(';'))].join('\n'),'text/csv;charset=utf-8');
 }
 window.VMMS_ASSISTANT_BRIDGE={
-  getDb:()=>document.body.classList.contains('security-locked')?{}:db,
+  getDb:()=>{
+    if(document.body.classList.contains('security-locked'))return {};
+    return {...db,objects:db.objects.filter(objectVisible),maintenance:db.maintenance.filter(task=>objectVisible(objectById(task.objectId)))};
+  },
   maintenanceStatus:task=>document.body.classList.contains('security-locked')?null:maintenanceState(task),
   addDocument(source){
     if(document.body.classList.contains('security-locked'))throw new Error('Ontgrendel VMMS eerst.');
@@ -2819,7 +2840,7 @@ $('#editDialog').addEventListener('click',e=>{if(e.target===$('#editDialog'))clo
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredPrompt=e;$('#installBtn').hidden=false});
 $('#installBtn').onclick=async()=>{if(deferredPrompt){deferredPrompt.prompt();await deferredPrompt.userChoice;deferredPrompt=null;$('#installBtn').hidden=true}};
 if('serviceWorker' in navigator && location.protocol.startsWith('http')){
-  navigator.serviceWorker.register('service-worker.js?v=4.4.3-stuurhut-20261206',{updateViaCache:'none'})
+  navigator.serviceWorker.register('service-worker.js?v=4.4.4-route-20261206',{updateViaCache:'none'})
     .then(registration=>registration.update())
     .catch(()=>{});
 }

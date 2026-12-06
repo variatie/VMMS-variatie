@@ -1,0 +1,222 @@
+import {DATA_DATE,isDutchPoint,normalizeVessel,routeWith,loadRouter} from './route-engine.mjs';
+import {MAX_AIS_AGE,signalKEndpoint,readOwnAis} from './ais-source.mjs';
+
+const KEY='vmms_route_departure_v1',AIS='vmms_ais_source_v1';
+const read=(key,fallback)=>{try{return JSON.parse(localStorage.getItem(key))??fallback;}catch{return fallback;}};
+const save=(key,value)=>{try{localStorage.setItem(key,JSON.stringify(value));return true;}catch{return false;}};
+const coords=point=>point.map(n=>n.toFixed(5)).join(', ');
+function getPrivateDeparture(){
+  const m=location.hash.match(/^#vertrek=([0-9.]+),([0-9.]+)$/);
+  if(!m)return null;
+  const point=m.slice(1).map(Number);
+  if(!isDutchPoint(point))return null;
+  history.replaceState(history.state,'',location.pathname+location.search);
+  return point;
+}
+function mount(root,map){
+  const node=root.querySelector('[data-route-panel]');
+  if(!node)return ()=>{};
+  node.innerHTML=`
+    <h4>Vaarroute plannen</h4>
+    <div class="vmms-plotter-actions"><label>Vertrek
+      <select data-origin><option value="live">Mijn huidige positie</option><option value="manual">Zelf vertrekpunt kiezen</option></select>
+    </label>
+      <button type="button" class="btn secondary" data-pick-start>Kies vertrek op kaart</button>
+      <button type="button" class="btn secondary" data-pick-end>Kies bestemming op kaart</button>
+      <button type="button" class="btn secondary" data-save-start>Onthoud vertrek op dit apparaat</button>
+    </div>
+    <p data-selections role="status"></p>
+    <form class="vmms-plotter-actions" data-place-search>
+      <label>Zoek bestemming <input name="place" type="search" maxlength="100" required placeholder="Bijv. Harlingen"></label>
+      <button type="submit" class="btn secondary">Zoek plaats</button>
+    </form>
+    <div data-place-results role="status"></div>
+    <details><summary>Scheepsmaten (optioneel voor een schets)</summary>
+      <div class="vmms-route-dims">
+        <label>Lengte (m) <input data-length inputmode="decimal"></label>
+        <label>Breedte (m) <input data-beam inputmode="decimal"></label>
+        <label>Diepgang (m) <input data-draught inputmode="decimal"></label>
+        <label>Hoogte boven water (m) <input data-air-draught inputmode="decimal"></label>
+      </div>
+      <small>Bekende maten worden meegenomen. Onbekende grenzen, stremmingen, waterstanden en bedieningstijden zijn hiermee niet gecontroleerd.</small>
+    </details>
+    <div class="vmms-plotter-actions">
+      <button type="button" class="btn" data-calculate>Bereken routeschets</button>
+      <button type="button" class="btn secondary" data-clear-route>Wis route</button>
+    </div>
+    <p data-route-result role="status"></p>
+    <small>Alleen ter voorbereiding. Vaarwegnet: FIS/Rijkswaterstaat, momentopname ${DATA_DATE}. Lees de actuele brug- en sluisinformatie en gebruik OpenCPN voor navigatie.</small>
+    <details><summary>Scheeps-AIS verbinden via Signal K</summary>
+      <p>Gebruik het lokale Signal K-adres (bijv. http://localhost:3000) en de exacte bronnaam van de eigen AIS-positie in de Signal K Data Browser ($source). De verbinding is alleen-lezen. Staat de AIS uit, of is er geen verse eigen positie, dan wordt dat hieronder gemeld.</p>
+      <form class="vmms-route-dims" data-ais-form>
+        <label>Lokale Signal K-server <input name="server" type="url" required placeholder="http://localhost:3000"></label>
+        <label>Bronnaam eigen AIS <input name="source" required maxlength="100" placeholder="Bronnaam uit Signal K"></label>
+        <button type="submit" class="btn secondary">Gebruik deze AIS-bron</button>
+        <button type="button" class="btn secondary" data-disconnect-ais>Wis AIS-koppeling</button>
+      </form>
+    </details>
+    <p data-ais-status role="status">AIS niet ingesteld.</p>`;
+  const el=k=>node.querySelector('[data-'+k+']'), origin=el('origin'), selections=el('selections'), result=el('route-result');
+  const cover=L.latLngBounds([50.4,2.7],[54.1,7.7]);
+  const privateStart=getPrivateDeparture();
+  const prior=read(KEY,null);
+  let manual=privateStart||(isDutchPoint(prior)?prior:null),destination=null,mode='',alive=true,
+      browser=null,ais=null,aisConfig=read(AIS,null),aisJob=null,aisTimer=null,serial=0,searchSerial=0,pendingSearch=null;
+  let startMarker=null,endMarker=null,line=null;
+  if(privateStart){origin.value='manual';map.setView(privateStart,16);}
+  else if(manual)origin.value='manual';
+  const aisForm=el('ais-form'), aisStatus=el('ais-status');
+  const validConfig=cfg=>cfg&&typeof cfg.server==='string'&&typeof cfg.source==='string'&&cfg.source.trim()&&signalKEndpoint(cfg.server);
+  const live=()=>{
+    if(ais&&Date.now()-ais.timestamp<MAX_AIS_AGE)return {point:ais.point,label:'eigen AIS'};
+    if(browser&&Date.now()-browser.timestamp<20000)return {point:browser.point,label:'browserlocatie'};
+    return null;
+  };
+  function displayMarkers(){
+    if(!alive)return;
+    const start=origin.value==='manual'?(manual?{point:manual,label:'handmatig'}:null):live();
+    startMarker?.remove();endMarker?.remove();
+    startMarker=start?L.circleMarker(start.point,{radius:8,color:'#124579',fillColor:'#ffffff',fillOpacity:1,weight:3}).addTo(map).bindTooltip('Vertrek'):null;
+    endMarker=destination?L.circleMarker(destination,{radius:8,color:'#7f2558',fillColor:'#ffffff',fillOpacity:1,weight:3}).addTo(map).bindTooltip('Bestemming'):null;
+    const where=start?'Vertrek ('+start.label+'): '+coords(start.point):origin.value==='manual'?'Vertrek nog niet gekozen.':'Geen actuele positie. Kies handmatig of zet browserlocatie aan.';
+    selections.textContent=(mode==='start'?'Tik op de kaart voor vertrek. ':mode==='end'?'Tik op de kaart voor bestemming. ':'')+
+      where+' '+(destination?'Bestemming: '+coords(destination)+'.':'Bestemming nog niet gekozen.');
+    el('save-start').disabled=!manual;
+  }
+  function invalidate(clearText=true){
+    serial++;
+    line?.remove();line=null;
+    el('calculate').disabled=false;
+    if(clearText)result.textContent='';
+  }
+  const picked=ev=>{
+    if(!mode)return;
+    const point=[ev.latlng.lat,ev.latlng.lng];
+    if(!isDutchPoint(point))return;
+    if(mode==='start'){manual=point;origin.value='manual';}else destination=point;
+    mode='';invalidate();displayMarkers();
+  };
+  map.on('click',picked);
+  origin.onchange=()=>{mode=''; invalidate();displayMarkers();};
+  el('pick-start').onclick=()=>{mode='start';origin.value='manual';invalidate();displayMarkers();};
+  el('pick-end').onclick=()=>{mode='end';displayMarkers();};
+  el('save-start').onclick=()=>{
+    if(manual)result.textContent=save(KEY,manual)?'Vertrek alleen op dit apparaat onthouden.':'Vertrek kon niet lokaal worden onthouden.';
+  };
+  el('clear-route').onclick=()=>{destination=null;mode='';invalidate();displayMarkers();};
+  const fromBrowser=event=>{
+    browser=event.detail&&isDutchPoint(event.detail.point)?event.detail:null;
+    if(origin.value==='live'&&!ais)displayMarkers();
+  };
+  root.addEventListener('vmms-browser-fix',fromBrowser);
+  function restartAIS(){
+    clearTimeout(aisTimer);aisJob?.abort();aisJob=null;ais=null;displayMarkers();
+    if(!validConfig(aisConfig)){aisStatus.textContent='AIS niet ingesteld.';return;}
+    aisStatus.textContent='Lokale AIS-positie opvragen…';
+    const cfg=aisConfig;
+    const poll=async()=>{
+      if(!alive||aisConfig!==cfg)return;
+      const before=ais;
+      const controller=new AbortController();aisJob=controller;
+      const timeout=setTimeout(()=>controller.abort(),3500);
+      try{
+        const data=await fetch(signalKEndpoint(cfg.server),{signal:controller.signal,credentials:'omit',cache:'no-store',redirect:'error'}).then(response=>{
+          if(!response.ok)throw new Error('Lokale bron niet leesbaar');
+          return response.json();
+        });
+        if(!alive||aisConfig!==cfg)return;
+        ais=readOwnAis(data,cfg.source);
+        if(ais&&!isDutchPoint(ais.point))ais=null;
+        aisStatus.textContent=ais?'Eigen AIS-positie · laatste bericht '+new Date(ais.timestamp).toLocaleTimeString('nl-NL')+'.':
+          'Geen recente positie van de ingestelde eigen AIS-bron. Staat de AIS uit, kies dan handmatig of gebruik browserlocatie.';
+      }catch{
+        if(!alive||aisConfig!==cfg)return;
+        ais=null;
+        aisStatus.textContent='Lokale AIS-bron niet bereikbaar. Controleer Signal K en toegang in de browser.';
+      }finally{
+        clearTimeout(timeout);
+        if(alive&&aisConfig===cfg){
+          if(origin.value==='live'&&(!ais||!before||ais.timestamp!==before.timestamp))displayMarkers();
+          aisTimer=setTimeout(poll,5000);
+        }
+      }
+    };
+    poll();
+  }
+  if(validConfig(aisConfig)){
+    aisForm.elements.server.value=aisConfig.server;aisForm.elements.source.value=aisConfig.source;restartAIS();
+  }
+  aisForm.onsubmit=event=>{
+    event.preventDefault();
+    const next={server:aisForm.elements.server.value.trim(),source:aisForm.elements.source.value.trim()};
+    if(!validConfig(next)){aisStatus.textContent='Gebruik localhost, of een lokaal HTTPS-adres van Signal K; vul ook de eigen AIS-bronnaam in.';return;}
+    aisConfig=next;save(AIS,next);restartAIS();
+  };
+  el('disconnect-ais').onclick=()=>{aisConfig=null;save(AIS,null);aisForm.reset();restartAIS();};
+  el('place-search').onsubmit=async event=>{
+    event.preventDefault();
+    const query=event.currentTarget.elements.place.value.trim();
+    const target=el('place-results');
+    pendingSearch?.abort();
+    const request=new AbortController();pendingSearch=request;
+    const local=++searchSerial;
+    const timeout=setTimeout(()=>request.abort(),6000);
+    target.textContent='Plaatsen zoeken…';
+    try{
+      const p=new URLSearchParams({q:query,rows:'5',fl:'weergavenaam,centroide_ll',fq:'type:(woonplaats OR adres)'});
+      const data=await fetch('https://api.pdok.nl/bzk/locatieserver/search/v3_1/free?'+p,{signal:request.signal,credentials:'omit'}).then(r=>{if(!r.ok)throw Error();return r.json();});
+      if(!alive||local!==searchSerial)return;
+      target.replaceChildren();
+      for(const row of data.response?.docs||[]){
+        const m=row.centroide_ll?.match(/^POINT\(([-.\d]+) ([-.\d]+)\)$/);
+        if(!m||typeof row.weergavenaam!=='string')continue;
+        const point=[Number(m[2]),Number(m[1])];
+        if(!cover.contains(point))continue;
+        const option=document.createElement('button');option.type='button';option.className='btn secondary';option.textContent=row.weergavenaam;
+        option.onclick=()=>{
+          destination=point;mode='end';invalidate();displayMarkers();map.setView(destination,16);
+          target.textContent='Controleer het punt en tik zo nodig in het water bij je bestemming.';
+        };
+        target.append(option);
+      }
+      if(!target.children.length)target.textContent='Geen bestemming gevonden. Kies een punt op de kaart.';
+    }catch{if(alive&&local===searchSerial)target.textContent='Zoeken lukt nu niet. Kies een punt op de kaart.';}
+    finally{clearTimeout(timeout);}
+  };
+  el('calculate').onclick=async()=>{
+    mode='';displayMarkers();
+    const start=origin.value==='manual'?(manual?{point:manual,label:'handmatig'}:null):live();
+    if(!start||!destination){result.textContent='Kies een vertrekpunt en bestemming. Voor ‘Mijn huidige positie’ heb je een actuele positie nodig.';return;}
+    let vessel;
+    try{vessel=normalizeVessel({length:el('length').value,beam:el('beam').value,draught:el('draught').value,airDraught:el('air-draught').value});}
+    catch(error){result.textContent=error.message;return;}
+    invalidate();
+    const job=serial,end=destination;
+    el('calculate').disabled=true;result.textContent='Vaarwegnet laden en routeschets berekenen…';
+    try{
+      const router=await loadRouter();
+      if(!alive||job!==serial)return;
+      if(origin.value==='live'&&!live()){result.textContent='De actuele positie is weggevallen. Probeer opnieuw of kies vertrek handmatig.';return;}
+      const route=routeWith(router,window.proj4,start.point,end,vessel);
+      line=L.polyline(route.coordinates,{color:'#832ff1',weight:5,dashArray:'10 8'}).addTo(map);
+      map.fitBounds(line.getBounds(),{padding:[24,24],maxZoom:17});
+      result.textContent='Routeschets: '+(route.lengthM/1000).toLocaleString('nl-NL',{maximumFractionDigits:1})+
+        ' km. In deze data: '+route.bridges+' brug(gen), '+route.locks+' sluis/sluizen. Afstand van gekozen punten tot de vaarlijn: '+
+        route.offsets.map(n=>Math.round(n)+' m').join(' / ')+'. Vertrek: '+start.label+'. '+
+        (route.dimensionsApplied?'Bekende afmetingen zijn gefilterd; controleer onbekende grenzen zelf.':'Scheepsmaten niet gecontroleerd.');
+    }catch(error){if(alive&&job===serial)result.textContent=error.message||'Routeschets niet beschikbaar.';}
+    finally{if(alive&&job===serial)el('calculate').disabled=false;}
+  };
+  root.vmmsRouteCenter=()=>{
+    const position=live();
+    if(position)return position;
+    return origin.value==='manual'&&manual?{point:manual,label:'handmatig vertrekpunt'}:null;
+  };
+  displayMarkers();
+  return ()=>{
+    delete root.vmmsRouteCenter;
+    alive=false;clearTimeout(aisTimer);aisJob?.abort();pendingSearch?.abort();
+    root.removeEventListener('vmms-browser-fix',fromBrowser);map.off('click',picked);
+  };
+}
+window.VMMS_ROUTE_PANEL={mount};

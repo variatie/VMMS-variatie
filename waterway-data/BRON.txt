@@ -1,0 +1,7 @@
+Vaarwegnet momentopname 2026-12-01T22:45:19+00:00
+Bron: Rijkswaterstaat Fairway Information Services (CC0), via de GeoJSON/JSON-export van dutch-waterways.
+https://www.rijkswaterstaat.nl/zakelijk/open-data/nautische-data
+https://github.com/mmmusavi/dutch-waterways (MIT, zie vendor/dutch-waterways/LICENSE)
+De vijf binaire delen zijn samen één gzip-stream van de oorspronkelijke export.
+Deze historische momentopname bevat geen live stremmingen, waterstanden of bedieningstijden.
+De route is een schets voor voorbereiding, geen bevestiging van een veilige doorvaart.

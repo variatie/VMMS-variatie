@@ -7,3 +7,10 @@
 .vmms-plotter-actions label{display:flex;gap:5px;align-items:center}
 .vmms-chart{height:clamp(280px,58vh,680px);isolation:isolate;border:1px solid var(--line,#8698ab);border-radius:8px}
 .vmms-chart .leaflet-control-zoom a{width:42px;height:42px;line-height:42px}
+.vmms-route-panel{border-top:1px solid var(--line,#8698ab);padding-top:.6rem;margin-top:.7rem}
+.vmms-route-panel h4{margin:.2rem 0 .4rem}
+.vmms-route-dims{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:8px;margin:.6rem 0}
+.vmms-route-panel input,.vmms-route-panel select,.vmms-music input{width:100%;min-height:42px}
+.vmms-route-panel details{margin:.7rem 0}
+.vmms-music iframe,.vmms-music audio{width:100%;max-width:480px;margin:.6rem 0;border:0;border-radius:8px}
+.vmms-music label,.vmms-music-url{display:block;max-width:480px;margin:.5rem 0}
