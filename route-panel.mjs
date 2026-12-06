@@ -1,3 +1,4 @@
+import {readNavigationProfile} from './navigation-profile.mjs';
 import {KAART_OBJECTEN} from './kaart-objecten.mjs';
 import {fetchAisTargets} from './ais-targets.mjs';
 import {destinationPresets} from './route-destinations.mjs';
@@ -42,7 +43,12 @@ function mount(root,map){
         <label>Diepgang (m) <input data-draught inputmode="decimal"></label>
         <label>Hoogte boven water (m) <input data-air-draught inputmode="decimal"></label>
       </div>
-      <small>Vul de maten in die je kent, bijvoorbeeld alleen hoogte boven water. Onbekende maten, grenzen, stremmingen, waterstanden en bedieningstijden zijn hiermee niet gecontroleerd.</small>
+      <div class="vmms-plotter-actions"><button type="button" class="btn secondary" data-use-ship-profile>Herstel maten van de Variatie</button>
+        <button type="button" class="btn secondary" data-use-reference hidden>Neem advertentiematen voorlopig over</button>
+        <button type="button" class="btn secondary" data-view="ship">Bewerk standaardmaten</button>
+      </div>
+      <p data-measure-status role="status"></p>
+      <small>Alleen ter voorbereiding. Pas de maten aan voor deze tocht als belading of de stand van het mastje verandert. Een leeg veld wordt niet gecontroleerd.</small>
     </details>
     <div class="vmms-plotter-actions">
       <button type="button" class="btn" data-calculate>Bereken routeschets</button>
@@ -105,6 +111,30 @@ function mount(root,map){
   let startMarker=null,endMarker=null,line=null;
   if(privateStart){origin.value='manual';map.setView(privateStart,16);}
   else if(manual)origin.value='manual';
+  const dimensions={length:el('length'),beam:el('beam'),draught:el('draught'),airDraught:el('air-draught')};
+  function showDimensions(values,mode,clear){
+    const missing=[];
+    for(const [key,field] of Object.entries(dimensions)){
+      field.value=Number.isFinite(values[key])?String(values[key]).replace('.',','):'';
+      if(!field.value)missing.push({length:'lengte',beam:'breedte',draught:'diepgang',airDraught:'hoogte'}[key]);
+    }
+    const note={saved:'Standaardmaten uit Scheepsgegevens.',reference:'Advertentiematen voor een voorlopige schets; nog niet bevestigd.',empty:'Nog geen bevestigde standaardmaten. Je kunt ze hier voor deze tocht invullen.'};
+    el('measure-status').textContent=note[mode]+(missing.length?' Niet ingevuld: '+missing.join(', ')+'.':'');
+    if(clear)invalidate();
+  }
+  function applyShipDefaults(clear=false){
+    const profile=readNavigationProfile(window.VMMS_ROUTE_SHIP?.read?.());
+    const present=Object.keys(profile.saved).length>0;
+    el('use-reference').hidden=!Object.keys(profile.reference).length;
+    el('use-reference').onclick=()=>showDimensions(profile.reference,'reference',true);
+    showDimensions(profile.saved,present?'saved':'empty',clear);
+  }
+  el('use-ship-profile').onclick=()=>applyShipDefaults(true);
+  for(const field of Object.values(dimensions))field.oninput=()=>{
+    el('measure-status').textContent='Maten tijdelijk aangepast. Dit wijzigt je Scheepsgegevens niet.';
+    invalidate();
+  };
+  applyShipDefaults();
   const aisForm=el('ais-form'), aisStatus=el('ais-status');
   const validServer=cfg=>cfg&&typeof cfg.server==='string'&&signalKEndpoint(cfg.server);
   const validConfig=cfg=>validServer(cfg)&&typeof cfg.source==='string'&&cfg.source.trim();
@@ -352,3 +382,4 @@ function mount(root,map){
 }
 window.VMMS_ROUTE_PANEL={mount};
 window.VMMS_MAP_OBJECTS=KAART_OBJECTEN;
+window.VMMS_ROUTE_PROFILE_TOOLS={readNavigationProfile,normalizeVessel};

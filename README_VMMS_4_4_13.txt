@@ -23,3 +23,13 @@ Bronnen kaartlagen
   https://www.rijkswaterstaat.nl/zakelijk/open-data/nautische-data
 - Ontbrekende objecten komen voor. Een leeg kaartbeeld is geen
   bevestiging dat er geen bruggen, boeien of schepen zijn.
+
+Scheepsmaten
+- Scheepsgegevens → Standaardmaten voor Varen bewaart de maten die je
+  zelf hebt gecontroleerd. Die worden bij Varen automatisch ingevuld.
+- Wijzig een waarde in de routeplanner voor de tocht van dat moment,
+  of herstel de standaardmaten. Tijdelijke wijzigingen veranderen het
+  scheepsprofiel niet.
+- Oude advertentiematen zijn alleen een referentie. Je kunt ze bewust
+  overnemen voor een voorlopige schets. De doorvaarthoogte wordt niet
+  afgeleid en blijft leeg tot je deze invult.

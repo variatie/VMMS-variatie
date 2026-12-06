@@ -80,3 +80,6 @@
 .vmms-homey-form{display:flex;align-items:end;gap:.45rem;flex-wrap:wrap;margin:1rem 0}
 .vmms-homey-form label{display:grid;min-width:0;gap:.15rem;flex:0 1 22rem}
 .vmms-homey-form input,.vmms-homey-form button{min-height:44px}
+.vmms-route-dims .vmms-nav-confirm{grid-column:1/-1}
+.vmms-route-dims .vmms-nav-confirm label{display:flex;align-items:center;gap:.45rem;margin:.5rem 0}
+.vmms-route-dims .vmms-nav-confirm input[type=checkbox]{width:auto;min-height:auto}
