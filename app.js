@@ -1,7 +1,7 @@
 
 (() => {
 'use strict';
-const VMMS_BUILD='4.4.8-spotify-startscherm-20261206';
+const VMMS_BUILD='4.4.9-jarvis-fotohulp-20261206';
 const STORAGE_KEY='vmms_variatie_data_v1';
 const DRIVE_ENABLED_KEY='vmms_drive_enabled_v1';
 const DRIVE_FILE_ID_KEY='vmms_drive_file_id_v1';
@@ -28,7 +28,7 @@ const DRIVE_PHOTO_CACHE=new Map();
 const LIBRARY_PHOTO_CACHE=new Map();
 let libraryPhotoObserver=null;
 let photoIndexRepair=null,photoIndexRepairStatus='';
-const titles={dashboard:'Vandaag',plotter:'Kaartplotter',music:'Muziek',assistant:'Assistent',ship:'Scheepsgegevens',workorder:'Nieuwe werkbon',objects:'Objecten',objectdetail:'Object',maintenance:'Onderhoud',inspections:'Inspecties',paintplan:'Verfplan',ballast:'Ballastplanner',logbook:'Logboek',projects:'Projecten',restoration:'Restauratie',victron:'Victron',costs:'Kosten',parts:'Restauratie-inkoop',documents:'Documenten',settings:'Instellingen',manuals:'Handleidingen',photos:"Foto\'s",inspiration:'Inspiratie'};
+const titles={dashboard:'Vandaag',plotter:'Kaartplotter',music:'Muziek',assistant:'Jarvis',ship:'Scheepsgegevens',workorder:'Nieuwe werkbon',objects:'Objecten',objectdetail:'Object',maintenance:'Onderhoud',inspections:'Inspecties',paintplan:'Verfplan',ballast:'Ballastplanner',logbook:'Logboek',projects:'Projecten',restoration:'Restauratie',victron:'Victron',costs:'Kosten',parts:'Restauratie-inkoop',documents:'Documenten',settings:'Instellingen',manuals:'Handleidingen',photos:"Foto\'s",inspiration:'Inspiratie'};
 let db=loadData(), currentView='dashboard', deferredPrompt=null;
 let driveTokenClient=null, driveAccessToken='', driveFileId=localStorage.getItem(DRIVE_FILE_ID_KEY)||'';
 let driveConnected=false, driveSyncing=false, driveSyncTimer=null, driveLastError='';
@@ -974,7 +974,7 @@ function navTo(view){
   window.scrollTo({top:0,behavior:'smooth'});
 }
 function renderView(v){
-  ({dashboard:renderDashboard,plotter:()=>window.VMMS_PLOTTER?.mount($('#view-plotter')),music:renderMusic,ship:renderShip,workorder:renderWorkOrder,objects:renderObjects,objectdetail:renderObjectDetail,maintenance:renderMaintenance,inspections:renderInspections,paintplan:renderPaintPlan,ballast:renderBallastTool,manuals:renderManuals,photos:renderPhotos,inspiration:renderInspiration,logbook:renderLogbook,projects:renderProjects,restoration:renderRestoration,victron:renderVictron,costs:renderCosts,parts:renderParts,documents:renderDocuments,settings:renderSettings}[v]||(()=>{}))();
+  ({dashboard:renderDashboard,plotter:()=>window.VMMS_PLOTTER?.mount($('#view-plotter')),music:renderMusic,assistant:()=>window.VMMS_ASSISTANT_REFRESH?.(),ship:renderShip,workorder:renderWorkOrder,objects:renderObjects,objectdetail:renderObjectDetail,maintenance:renderMaintenance,inspections:renderInspections,paintplan:renderPaintPlan,ballast:renderBallastTool,manuals:renderManuals,photos:renderPhotos,inspiration:renderInspiration,logbook:renderLogbook,projects:renderProjects,restoration:renderRestoration,victron:renderVictron,costs:renderCosts,parts:renderParts,documents:renderDocuments,settings:renderSettings}[v]||(()=>{}))();
   setTimeout(()=>hydratePhotoImages($('#view-'+v)||document),0);
 }
 
@@ -1432,6 +1432,7 @@ function renderDashboard(){
       <button type="button" class="btn secondary" data-view="maintenance">Onderhoud<small>Open taken en onderhoudsplan</small></button>
       <button type="button" class="btn secondary" data-view="victron">Victron<small>Energie en VRM</small></button>
       <button type="button" class="btn secondary" data-view="music">Muziek<small>Spotify-webspeler</small></button>
+      <button type="button" class="btn secondary" data-view="assistant">Jarvis<small>Vraag iets over de Variatie</small></button>
     </div>
     <div id="wheelhouseSpotify"></div>
   </section>
@@ -2833,7 +2834,7 @@ $('#editDialog').addEventListener('click',e=>{if(e.target===$('#editDialog'))clo
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredPrompt=e;$('#installBtn').hidden=false});
 $('#installBtn').onclick=async()=>{if(deferredPrompt){deferredPrompt.prompt();await deferredPrompt.userChoice;deferredPrompt=null;$('#installBtn').hidden=true}};
 if('serviceWorker' in navigator && location.protocol.startsWith('http')){
-  navigator.serviceWorker.register('service-worker.js?v=4.4.8-spotify-startscherm-20261206',{updateViaCache:'none'})
+  navigator.serviceWorker.register('service-worker.js?v=4.4.9-jarvis-fotohulp-20261206',{updateViaCache:'none'})
     .then(registration=>registration.update())
     .catch(()=>{});
 }
