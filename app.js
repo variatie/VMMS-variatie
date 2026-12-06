@@ -1,7 +1,7 @@
 
 (() => {
 'use strict';
-const VMMS_BUILD='4.4.1-offline-20261206';
+const VMMS_BUILD='4.4.2-assistent-20261206';
 const STORAGE_KEY='vmms_variatie_data_v1';
 const DRIVE_ENABLED_KEY='vmms_drive_enabled_v1';
 const DRIVE_FILE_ID_KEY='vmms_drive_file_id_v1';
@@ -2683,6 +2683,7 @@ function exportCsv(name,rows){
 }
 window.VMMS_ASSISTANT_BRIDGE={
   getDb:()=>document.body.classList.contains('security-locked')?{}:db,
+  maintenanceStatus:task=>document.body.classList.contains('security-locked')?null:maintenanceState(task),
   addDocument(source){
     if(document.body.classList.contains('security-locked'))throw new Error('Ontgrendel VMMS eerst.');
     const title=String(source?.title||'').trim().slice(0,160);
@@ -2740,7 +2741,7 @@ $('#editDialog').addEventListener('click',e=>{if(e.target===$('#editDialog'))clo
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredPrompt=e;$('#installBtn').hidden=false});
 $('#installBtn').onclick=async()=>{if(deferredPrompt){deferredPrompt.prompt();await deferredPrompt.userChoice;deferredPrompt=null;$('#installBtn').hidden=true}};
 if('serviceWorker' in navigator && location.protocol.startsWith('http')){
-  navigator.serviceWorker.register('service-worker.js?v=4.4.1-offline-20261206',{updateViaCache:'none'})
+  navigator.serviceWorker.register('service-worker.js?v=4.4.2-assistent-20261206',{updateViaCache:'none'})
     .then(registration=>registration.update())
     .catch(()=>{});
 }
