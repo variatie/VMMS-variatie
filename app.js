@@ -1,7 +1,7 @@
 
 (() => {
 'use strict';
-const VMMS_BUILD='4.4.0-assistent-20260928';
+const VMMS_BUILD='4.4.1-offline-20261206';
 const STORAGE_KEY='vmms_variatie_data_v1';
 const DRIVE_ENABLED_KEY='vmms_drive_enabled_v1';
 const DRIVE_FILE_ID_KEY='vmms_drive_file_id_v1';
@@ -1355,7 +1355,7 @@ function renderDashboard(){
   const generator=quickMeterObject('OBJ0013','Generator');
   $('#view-dashboard').innerHTML=`
   <div class="card today-panel">
-    <div class="section-title"><div><span class="meter-label">Vandaag</span><h3>Wat vraagt nu aandacht?</h3></div><div class="section-actions"><button class="btn secondary small" id="todayReport">PDF-rapport</button><button class="btn small" data-view="workorder">Nieuwe werkbon</button></div></div>
+    <div class="section-title"><div><span class="meter-label">Vandaag</span><h3>Wat vraagt nu aandacht?</h3></div><div class="section-actions"><button class="btn secondary" data-view="photos">Fotoarchief</button><button class="btn secondary" id="todayReport">PDF-rapport</button><button class="btn" data-view="workorder">Nieuwe werkbon</button></div></div>
     <div class="today-grid">
       <div class="today-column"><b>Onderhoud</b>${todayItems.length?todayItems.map(r=>`<button class="today-item" data-object-page="${esc(r.objectId)}"><span>${statusPill(r.state.status)}</span><strong>${esc(objectById(r.objectId)?.name||r.objectId)}</strong><small>${esc(r.task)}</small></button>`).join(''):'<div class="empty">Geen urgent onderhoud.</div>'}</div>
       <div class="today-column"><b>Restauratie-inkoop</b>${sourcingOpen.length?sourcingOpen.slice(0,5).map(item=>`<div class="today-item static"><strong>${esc(item.name)}</strong><small>${esc(item.status)} · ${esc(item.priority)}</small></div>`).join(''):'<div class="empty">Geen open zoekitems.</div>'}<button class="btn secondary small" data-view="parts">Open tweedehands zoeken</button></div>
@@ -1387,7 +1387,7 @@ function renderDashboard(){
   </div>
   <div class="card meter-panel" style="margin-top:16px">
     <div class="section-title">
-      <div><h3>Motoruren snel bijwerken</h3><div class="muted">De nieuwe standen worden automatisch met Google Drive gesynchroniseerd.</div></div>
+      <div><h3>Motoruren snel bijwerken</h3><div class="muted">Nieuwe standen worden lokaal bewaard. Met een actieve Drive-verbinding worden ze ook gesynchroniseerd.</div></div>
     </div>
     <div class="meter-grid">
       <div class="meter-card">
@@ -2740,7 +2740,7 @@ $('#editDialog').addEventListener('click',e=>{if(e.target===$('#editDialog'))clo
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredPrompt=e;$('#installBtn').hidden=false});
 $('#installBtn').onclick=async()=>{if(deferredPrompt){deferredPrompt.prompt();await deferredPrompt.userChoice;deferredPrompt=null;$('#installBtn').hidden=true}};
 if('serviceWorker' in navigator && location.protocol.startsWith('http')){
-  navigator.serviceWorker.register('service-worker.js?v=4.4.0-assistent-20260928',{updateViaCache:'none'})
+  navigator.serviceWorker.register('service-worker.js?v=4.4.1-offline-20261206',{updateViaCache:'none'})
     .then(registration=>registration.update())
     .catch(()=>{});
 }

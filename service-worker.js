@@ -1,4 +1,6 @@
-const CACHE='vmms-variatie-4.4.0-assistent-20260928';
+const CACHE_PREFIX='vmms-variatie-';
+const CACHE=CACHE_PREFIX+'4.4.1-offline-20261206';
+const SCOPE=new URL(self.registration.scope);
 const CORE=[
   './',
   'index.html',
@@ -13,9 +15,9 @@ const CORE=[
   'assistant-knowledge.js?v=4.3.0-assistent-20260924',
   'assistant-diagrams.js?v=4.4.0-assistent-20260928',
   'assistant.css?v=4.4.0-assistent-20260928',
-  'app.js?v=4.4.0-assistent-20260928',
+  'app.js?v=4.4.1-offline-20261206',
   'assistant.js?v=4.4.0-assistent-20260928',
-  'manifest.json?v=4.4.0-assistent-20260928',
+  'manifest.json?v=4.4.1-offline-20261206',
   'vmms-logo-192.png','vmms-logo-512.png','vmms-logo-full.png','restauratieplan.html'
 ];
 
@@ -30,49 +32,62 @@ self.addEventListener('install', event => {
 self.addEventListener('activate', event => {
   event.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(keys.filter(key => key !== CACHE).map(key => caches.delete(key))))
+      .then(keys => Promise.all(keys.filter(key => key.startsWith(CACHE_PREFIX) && key !== CACHE).map(key => caches.delete(key))))
       .then(() => self.clients.claim())
   );
 });
 
-async function networkFirst(request) {
-  const cache = await caches.open(CACHE);
-  try {
-    const response = await fetch(request, {cache:'no-store'});
-    if (response && response.ok) cache.put(request, response.clone());
-    return response;
-  } catch (error) {
-    return (await cache.match(request)) || (await cache.match('index.html'));
-  }
+function offlineResponse() {
+  return new Response('Dit onderdeel is offline niet beschikbaar.', {
+    status:503, headers:{'Content-Type':'text/plain; charset=utf-8'}
+  });
 }
 
-async function imageCache(request) {
-  const cache = await caches.open(CACHE);
-  const cached = await cache.match(request);
-  const refresh = fetch(request)
-    .then(response => {
-      if (response && response.ok) cache.put(request, response.clone());
-      return response;
-    })
-    .catch(() => null);
-  return cached || refresh || Response.error();
+async function cacheResponse(cache, request, response) {
+  // A full cache must not prevent the online response from reaching the app.
+  try { await cache.put(request, response.clone()); } catch {}
+}
+
+async function networkFirst(request) {
+  const cache=await caches.open(CACHE);
+  let response;
+  try {
+    response=await fetch(request,{cache:'no-store'});
+    if (response.ok) await cacheResponse(cache,request,response);
+    if (response.status < 500) return response;
+  } catch {}
+  const exact=await cache.match(request);
+  if (exact) return exact;
+  const url=new URL(request.url);
+  // Only the app's start page may fall back to index.html, never a JS/CSS
+  // request or an unrelated page (even if it happens to be on this origin).
+  if (request.mode === 'navigate' &&
+      (url.pathname === SCOPE.pathname || url.pathname === SCOPE.pathname+'index.html')) {
+    const index=await cache.match(new URL('index.html',SCOPE).href);
+    if (index) return index;
+  }
+  return response || offlineResponse();
+}
+
+async function fetchImage(request, cache) {
+  try {
+    const response=await fetch(request);
+    if (response.ok) await cacheResponse(cache,request,response);
+    return response;
+  } catch { return Response.error(); }
 }
 
 self.addEventListener('fetch', event => {
-  const request = event.request;
+  const request=event.request;
   if (request.method !== 'GET') return;
+  const url=new URL(request.url);
+  if (url.origin !== SCOPE.origin || !url.pathname.startsWith(SCOPE.pathname)) return;
 
-  const url = new URL(request.url);
-  if (url.origin !== self.location.origin) return;
-
-  const destination = request.destination;
-  const isCode = ['document','script','style','manifest'].includes(destination)
-    || /\.(?:html|js|css|json)$/i.test(url.pathname);
-
-  if (isCode || request.mode === 'navigate') {
-    event.respondWith(networkFirst(request));
-  } else if (destination === 'image' || /\.(?:png|jpe?g|svg|webp)$/i.test(url.pathname)) {
-    event.respondWith(imageCache(request));
+  if (request.destination === 'image' || /[.](?:png|jpe?g|svg|webp)$/i.test(url.pathname)) {
+    const cache=caches.open(CACHE);
+    const refresh=cache.then(openCache => fetchImage(request,openCache));
+    event.waitUntil(refresh);
+    event.respondWith(cache.then(openCache => openCache.match(request)).then(cached => cached || refresh));
   } else {
     event.respondWith(networkFirst(request));
   }
