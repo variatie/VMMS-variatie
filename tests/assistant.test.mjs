@@ -56,3 +56,47 @@ test('een schema-antwoord bevat een concepttekening en bron', () => {
   assert.match(result,/assistant-diagram/);
   assert.match(result,/SCHEMA-ELEKTRA/);
 });
+
+test('nieuwste generatorwerkbon gebruikt de objectkoppeling en werkdatum', () => {
+  const snapshot = structuredClone(db);
+  try {
+    db.objects.push({id:'OBJ-13',name:'Westerbeke 5.7 EDT generator',model:'5.7 EDT',status:'Actief'},
+      {id:'OBJ-14',name:'Startaccu generator',status:'Actief'});
+    db.workOrders.push(
+      {id:'WB0001',objectId:'OBJ-13',date:'2026-03-04',description:'Oude generatorwerkbon'},
+      {id:'WB0002',objectId:'OBJ-13',date:'2026-08-03',description:'Actuator gereinigd'},
+      {id:'WB0003',objectId:'OBJ-1',date:'2026-10-25',description:'Pomp nagelopen'},
+      {id:'WB0004',objectId:'OBJ-13',date:'2026-09-31',description:'Werkbon met ongeldige datum'});
+    const result = assistant.answer('Wat is de laatste werkbon van de generator?');
+    assert.match(result,/Actuator gereinigd/);
+    assert.match(result,/data-assistant-source="Werkbon:WB0002"/);
+    assert.match(result,/zonder geldige datum/);
+    assert.doesNotMatch(result,/Pomp nagelopen|Oude generatorwerkbon|Werkbon met ongeldige datum/);
+    assert.match(assistant.answer('Welke werkbon is de laatste?'),/Pomp nagelopen/);
+    assert.match(assistant.answer('Laatste werkbon van de onbekende hydropomp'),/Voor welk object/);
+  } finally { Object.assign(db,snapshot); }
+});
+
+test('achterstallig onderhoud gebruikt dashboardstatus en meldt onvolledige standen', () => {
+  const snapshot = structuredClone(db);
+  try {
+    db.objects.push({id:'OBJ-13',name:'Westerbeke',meter:'',status:'Actief'});
+    db.maintenance.push(
+      {id:'M1',task:'Datumtaak generator',objectId:'OBJ-13'},
+      {id:'M2',task:'Urentaak generator',objectId:'OBJ-13',intervalHours:100},
+      {id:'M3',task:'Datumtaak pomp',objectId:'OBJ-1'},
+      {id:'M4',task:'Uitgeschakeld',objectId:'OBJ-13',applicable:false});
+    context.window.VMMS_ASSISTANT_BRIDGE.maintenanceStatus = task =>
+      task.applicable === false ? {status:'Niet van toepassing',rank:10} :
+        {status:'Achterstallig',rank:2,nextDate:task.id==='M2'?'':'2026-03-01',remainingDays:task.id==='M2'?null:-2};
+    const result = assistant.answer('Is er achterstallig onderhoud aan de generator?');
+    assert.match(result,/Datumtaak generator/);
+    assert.match(result,/Bij 1 taak ontbreekt/);
+    assert.doesNotMatch(result,/Urentaak generator|Datumtaak pomp|Uitgeschakeld/);
+  } finally { Object.assign(db,snapshot); delete context.window.VMMS_ASSISTANT_BRIDGE.maintenanceStatus; }
+});
+
+test('een gewone generatorvraag toont niet zomaar een elektrisch schema', () => {
+  assert.equal(assistant.diagramKind('Hoe werkt mijn generator?'),'');
+  assert.equal(assistant.diagramKind('Toon het elektrisch schema voor de generator'),'electric');
+});

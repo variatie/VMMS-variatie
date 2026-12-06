@@ -70,10 +70,10 @@
     const rows = [];
     asArray(db.objects).forEach(item => rows.push(record('Object', 'objects', item, ['name'], ['system','type','location','brand','model','status','note'])));
     asArray(db.maintenance).forEach(item => rows.push({
-      ...record('Onderhoud', 'maintenance', item, ['task','name'], ['basis','confidence','note','lastDate','lastMeter']),
+      ...record('Onderhoud', 'maintenance', {...item, objectName:objectName(db,item.objectId)}, ['task','name'], ['basis','confidence','note','lastDate','lastMeter']),
       detail: `${objectName(db, item.objectId)}${item.intervalHours ? ` · elke ${item.intervalHours} uur` : ''}${item.intervalMonths ? ` · elke ${item.intervalMonths} maanden` : ''}${item.intervalDays ? ` · elke ${item.intervalDays} dagen` : ''}`
     }));
-    asArray(db.workOrders).forEach(item => rows.push(record('Werkbon', 'logbook', item, ['title','description','number','id'], ['status','date','objectName','note','result','performedBy'])));
+    asArray(db.workOrders).forEach(item => rows.push(workOrderRecord(db,item)));
     asArray(db.inspections).forEach(item => rows.push(record('Inspectie/storing', 'inspections', item, ['title','description','issue','id'], ['status','severity','zone','date','temporarySolution','note'])));
     asArray(db.documents).forEach(item => rows.push(record('Document', 'documents', item, ['name','title'], ['category','status','date','note','link'])));
     asArray(db.certificates).forEach(item => rows.push(record('Certificaat', 'documents', item, ['name'], ['category','issuedDate','expiryDate','note'])));
@@ -121,26 +121,90 @@
     return scored.filter(item => item.score >= minimum).slice(0, limit);
   }
 
-  function addMonths(date, months) {
-    const result = new Date(date);
-    result.setMonth(result.getMonth() + Number(months || 0));
-    return result;
+  function workOrderRecord(db, item) {
+    return record('Werkbon','logbook',{...item, objectName:objectName(db,item.objectId) || item.objectName},
+      ['title','description','number','id'], ['objectName','date','type','note','result']);
   }
 
-  function maintenanceDue(db) {
-    const today = new Date();
-    today.setHours(0,0,0,0);
-    return asArray(db.maintenance).map(item => {
-      const obj = asArray(db.objects).find(entry => entry.id === item.objectId);
-      let dueDate = null;
-      if (item.lastDate && item.intervalDays) {
-        dueDate = new Date(item.lastDate); dueDate.setDate(dueDate.getDate() + Number(item.intervalDays));
-      } else if (item.lastDate && item.intervalMonths) dueDate = addMonths(item.lastDate, item.intervalMonths);
-      const dueMeter = Number(item.intervalHours) > 0 && Number.isFinite(Number(item.lastMeter)) ? Number(item.lastMeter) + Number(item.intervalHours) : null;
-      const meterOver = dueMeter != null && Number.isFinite(Number(obj?.meter)) && Number(obj.meter) >= dueMeter;
-      const dateOver = dueDate && dueDate < today;
-      return {item, obj, dueDate, dueMeter, overdue: Boolean(dateOver || meterOver)};
-    }).filter(entry => entry.overdue).sort((a,b) => (a.dueDate?.getTime() || 0) - (b.dueDate?.getTime() || 0));
+  const hasPhrase = (value, phrase) => Boolean(phrase) && (' '+value+' ').includes(' '+phrase+' ');
+  const EQUIPMENT = [
+    ['generator','westerbeke','aggregaat'],
+    ['hoofdmotor','daewoo','l136'],
+    ['bilgepomp','lenspomp'],
+    ['omvormer','quattro','multiplus'],
+    ['pelletkachel','pelletketel','sola 15']
+  ];
+
+  function matchingObjects(db, query) {
+    const normalized = normalize(query);
+    const requested = EQUIPMENT.filter(group => group.some(word => hasPhrase(normalized,word)));
+    const ranked = asArray(db.objects).map(item => {
+      const [id,name,brand,model] = [item.id,item.name,item.brand,item.model].map(normalize);
+      if ([id,name].some(field => field.length > 2 && hasPhrase(normalized,field))) return {item,score:3};
+      if ([brand,model].some(field => field.length > 2 && hasPhrase(normalized,field))) return {item,score:2};
+      const accessory = /\b(startaccu|accu|kabel|lader|zekering|kabelboom|filter|sensor|bedienpaneel)\b/.exec(name)?.[0];
+      if (accessory && !hasPhrase(normalized,accessory)) return {item,score:0};
+      const alias = requested.some(group => [name,brand,model].some(field => group.some(word => hasPhrase(field,word))));
+      return {item,score:alias?1:0};
+    });
+    const best = Math.max(0,...ranked.map(entry => entry.score));
+    return best ? ranked.filter(entry => entry.score === best).map(entry => entry.item) : [];
+  }
+
+  function recentOrderAnswer(db, query, context) {
+    const normalized = normalize(query);
+    const qualifier = normalized.replace(/\b(laatste|recentste|nieuwste|meest|recente|recent|werkbonnen|werkbon|werkorders|werkorder|toon|geef|laat|zien|toon|stond|staat|schip|variatie)\b/g,' ');
+    const scoped = queryTerms(qualifier).length > 0 || context !== query;
+    const matches = scoped ? matchingObjects(db,context) : [];
+    if (scoped && matches.length !== 1) {
+      return '<p>Voor welk object wil je de werkbon zien? Noem de naam of het objectnummer zoals het in VMMS staat.</p>';
+    }
+    const [obj] = matches;
+    const orders = asArray(db.workOrders).filter(item => !obj || item.objectId === obj.id);
+    const dated = orders.filter(item => /^\d{4}-\d{2}-\d{2}$/.test(item.date || '') && Number.isFinite(Date.parse(item.date)) &&
+      new Date(item.date).toISOString().slice(0,10) === item.date)
+      .sort((a,b) => b.date.localeCompare(a.date) || String(b.id).localeCompare(String(a.id),'nl',{numeric:true}));
+    const withoutDate = orders.length-dated.length;
+    const forObject = obj ? ' voor <b>'+esc(obj.name || obj.id)+'</b>' : '';
+    if (!dated.length) {
+      const extra = withoutDate ? ' Er zijn wel werkbonnen zonder geldige datum.' : '';
+      return '<p>Ik vind geen werkbon met een geldige datum'+forObject+'.'+extra+'</p><button type="button" class="assistant-link" data-assistant-open="logbook">Open logboek</button>';
+    }
+    const latest = /\b(werkbonnen|werkorders)\b/.test(normalized) ? dated.slice(0,3) : dated.slice(0,1);
+    return '<p>'+ (latest.length === 1 ? 'Dit is de nieuwste gedateerde werkbon' : 'Dit zijn de '+latest.length+' nieuwste gedateerde werkbonnen')+
+      forObject+'.'+(withoutDate ? ' Werkbonnen zonder geldige datum zijn niet meegenomen.' : '')+'</p>'+
+      latest.map(item => sourceCard(workOrderRecord(db,item),query)).join('');
+  }
+
+  function overdueAnswer(db, query) {
+    const bridge = window.VMMS_ASSISTANT_BRIDGE;
+    const open = '<button type="button" class="assistant-link" data-assistant-open="maintenance">Open onderhoud</button>';
+    if (typeof bridge?.maintenanceStatus !== 'function') return '<p>Ik kan de onderhoudsstatus van deze versie niet uitlezen. Open het onderhoudsoverzicht voor de status.</p>'+open;
+    const objects = matchingObjects(db,query);
+    const recognized = new Set(objects.map(item => item.id));
+    const tasks = asArray(db.maintenance).filter(item => !recognized.size || recognized.has(item.objectId));
+    let missing = 0;
+    const overdue = [];
+    for (const task of tasks) {
+      const obj = asArray(db.objects).find(item => item.id === task.objectId);
+      const state = bridge.maintenanceStatus(task);
+      if (!state || state.rank >= 9) continue;
+      if (state.status === 'Nog invullen' || (Number(task.intervalHours) > 0 && (obj?.meter == null || String(obj.meter).trim() === ''))) {
+        missing++;
+        if (!state.nextDate || !(state.remainingDays < 0)) continue;
+      }
+      if (state.rank <= 2) overdue.push({task,obj,state});
+    }
+    overdue.sort((a,b) => a.state.rank-b.state.rank || (a.state.remainingDays ?? Infinity)-(b.state.remainingDays ?? Infinity));
+    const scope = objects.length ? ' voor '+objects.map(obj => esc(obj.name || obj.id)).join(', ') : ' in het hele onderhoudsoverzicht';
+    const note = missing ? '<p class="assistant-note">Bij '+missing+' '+(missing===1?'taak ontbreekt een gegeven':'taken ontbreken gegevens')+' om alles te beoordelen.</p>' : '';
+    if (!overdue.length) return '<p>Ik vind geen berekenbare achterstallige taken'+scope+'.</p>'+note+open;
+    return '<p>Ik vind <b>'+overdue.length+'</b> '+(overdue.length===1?'achterstallige of urgente taak':'achterstallige of urgente taken')+scope+
+      (overdue.length>12?' (eerste 12 hieronder)':'')+'.</p>'+note+'<ol class="assistant-due">'+overdue.slice(0,12).map(({task,obj,state}) =>
+      '<li><b>'+esc(task.task || task.name || task.id)+'</b><small>'+esc(obj?.name || task.objectId)+' · '+esc(state.status)+
+      (state.nextDate?' · gepland '+esc(new Date(state.nextDate).toLocaleDateString('nl-NL')):'')+
+      (state.nextMeter!=null&&obj?.meter!=null&&String(obj.meter).trim()!==''?' · tellergrens '+esc(state.nextMeter)+' '+esc(obj.meterUnit || 'uur'):'')+
+      '</small></li>').join('')+'</ol>'+open;
   }
 
   function excerpt(item, query = '') {
@@ -166,7 +230,7 @@
   function inventoryAnswer(db) {
     const sync = localStorage.getItem(DRIVE_LAST_SYNC_KEY);
     const lastSync = sync ? new Date(sync).toLocaleString('nl-NL') : 'nog niet geregistreerd op dit apparaat';
-    return `<p>Ik gebruik de VMMS-database die nu op dit apparaat staat. Als Google Drive is gesynchroniseerd, is dit dezelfde dataset die uit Drive is geladen.</p>
+    return `<p>Ik gebruik de VMMS-database die nu op dit apparaat staat. Die kan ook lokale wijzigingen bevatten die nog niet in Drive staan.</p>
       <div class="assistant-facts">
         <span><b>${asArray(db.objects).length}</b> objecten</span><span><b>${asArray(db.maintenance).length}</b> onderhoudstaken</span>
         <span><b>${asArray(db.workOrders).length}</b> werkbonnen</span><span><b>${asArray(db.inspections).length}</b> inspecties/storingen</span>
@@ -186,7 +250,7 @@
     if (!/schema|overzicht|hoe loopt|hoe werkt/.test(text)) return '';
     if (/sola|mar ix|verwarm|koel/.test(text)) return 'climate';
     if (/drinkwater|vuilwater|douche|toilet|wc|wasmachine|vaatwasser|roef/.test(text)) return 'water';
-    if (/24v|230v|stroom|elektra|victron|generator/.test(text)) return 'electric';
+    if (/24v|230v|stroom|elektra|victron/.test(text) || /schema.*generator|generator.*schema/.test(text)) return 'electric';
     return '';
   }
 
@@ -201,17 +265,17 @@
     const corpus = buildCorpus(db);
     const normalized = normalize(query);
     if (/^(welke context|gebruikte bronnen|wat weet je|welke bronnen|welke gegevens)/.test(normalized)) return inventoryAnswer(db);
-    if (/achterstallig|te laat|verlopen|vandaag doen|urgent onderhoud/.test(normalized)) {
-      const due = maintenanceDue(db).slice(0, 12);
-      if (!due.length) return '<p>Ik zie geen berekenbaar achterstallig onderhoud. Taken zonder laatste datum of tellerstand kunnen hierbij buiten beeld blijven; controleer daarom ook de lijst <b>Nog invullen</b>.</p><button type="button" class="assistant-link" data-assistant-open="maintenance">Open onderhoud</button>';
-      return `<p>Ik vind <b>${due.length}</b> onderhoudstaken die op basis van datum of tellerstand over de grens zijn. Dit is een berekende samenvatting; niet ingevulde datums en standen vragen aparte controle.</p><ol class="assistant-due">${due.map(entry => `<li><b>${esc(entry.item.task || entry.item.name)}</b><small>${esc(entry.obj?.name || entry.item.objectId || '')}${entry.dueDate ? ` · gepland ${esc(entry.dueDate.toLocaleDateString('nl-NL'))}` : ''}${entry.dueMeter != null ? ` · grens ${esc(entry.dueMeter)} uur` : ''}</small></li>`).join('')}</ol><button type="button" class="assistant-link" data-assistant-open="maintenance">Open onderhoud</button>`;
+    if (/\b(laatste|recentste|nieuwste|recent|recente)\b/.test(normalized) && /\b(werkbon(?:nen)?|werkorders?)\b/.test(normalized)) {
+      return recentOrderAnswer(db,query,searchQuery);
     }
+    if (/achterstallig|te laat|urgent onderhoud/.test(normalized) &&
+        /onderhoud|taken?|achterstallige?/.test(normalized)) return overdueAnswer(db,searchQuery);
     if (/samenvatting|overzicht/.test(normalized) && /storing|inspectie/.test(normalized)) {
       const open = asArray(db.inspections).filter(item => !/afgerond|gesloten|opgelost/i.test(item.status || '')).slice(0, 10);
       return open.length ? `<p>Ik zie <b>${open.length}</b> open of niet-afgesloten inspecties/storingen.</p>${open.map(item => sourceCard(record('Inspectie/storing','inspections',item,['title','description','issue','id'],['status','severity','zone','date','note']))).join('')}` : '<p>Ik zie geen open inspecties of storingen met een herkenbare status. Controleer de inspectielijst als statussen nog niet zijn ingevuld.</p>';
     }
     const matches = search(corpus, searchQuery);
-    if (!matches.length) return '<p>Ik kan hierover nog geen betrouwbare informatie in het handboek of de huidige VMMS-data vinden.</p><p class="assistant-note">Probeer een objectnaam, systeem, foutcode of taak. Voor nieuwe kennis kun je een document of notitie aan VMMS/Drive toevoegen en daarna opnieuw synchroniseren.</p>';
+    if (!matches.length) return '<p>Ik kan hierover nog geen betrouwbare informatie in het handboek of de huidige VMMS-data vinden.</p><p class="assistant-note">Probeer een objectnaam, objectnummer, foutcode of taak. Losse bestanden uit Drive worden niet doorzocht; voeg de relevante tekst toe via Documenttekst toevoegen.</p>';
     const top = matches[0];
     const lead = top.raw?.text ? `<p>${esc(excerpt(top, query))}</p>` : `<p>Het beste passende resultaat is <b>${esc(top.title)}</b>. Open de bron voor de volledige registratie.</p>`;
     const warning = /historisch|verifieren|veiligheidskritisch|concept|onvolledig|storing/i.test(top.detail || '') ? '<p class="assistant-warning"><b>Let op:</b> deze informatie bevat een onzekerheid, historische situatie of veiligheidswaarschuwing. Controleer de actuele installatie en fabrikantgegevens.</p>' : '';
@@ -238,9 +302,10 @@
     const db = getDb();
     const history = loadHistory();
     root.innerHTML = `<div class="assistant-shell">
-      <div class="assistant-header"><div><span class="assistant-kicker">VMMS Assistent</span><h2>Vraag het aan je scheepsdossier</h2><p>Antwoorden blijven op dit apparaat en tonen hun VMMS-bronnen.</p></div><div class="assistant-status"><span></span>${localStorage.getItem(DRIVE_LAST_SYNC_KEY) ? 'Drive-data beschikbaar' : 'Lokale VMMS-data'}</div></div>
+      <div class="assistant-header"><div><span class="assistant-kicker">VMMS Assistent</span><h2>Vraag het aan je scheepsdossier</h2><p>Antwoorden blijven op dit apparaat en tonen hun VMMS-bronnen.</p></div><div class="assistant-status"><span></span>${localStorage.getItem(DRIVE_LAST_SYNC_KEY) ? 'Drive eerder gesynchroniseerd' : 'Lokale VMMS-data'}</div></div>
       <div class="assistant-suggestions">
         <button type="button" data-assistant-question="Welk onderhoud is achterstallig?">Achterstallig onderhoud</button>
+        <button type="button" data-assistant-question="Toon de laatste werkbon van de generator">Laatste generatorwerkbon</button>
         <button type="button" data-assistant-question="Wat zegt het handboek over stroomuitval?">Stroomuitval</button>
         <button type="button" data-assistant-question="Toon het schema van 24 V en 230 V">24 V en 230 V</button>
         <button type="button" data-assistant-question="Hoe loopt het vuilwater van douche, wc en keuken?">Water en vuilwater</button>
