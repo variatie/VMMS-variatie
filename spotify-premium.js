@@ -6,8 +6,38 @@
   const scope = 'streaming user-read-email user-read-private user-modify-playback-state';
   const opaque = () => [...crypto.getRandomValues(new Uint8Array(32))].map(x => x.toString(16).padStart(2, '0')).join('');
   let ui, request, player, deviceId, tokens, clientId, sdk, refreshTask, epoch = 0, pendingAction = false, playing = false;
+  let mini, trackText = 'Geen nummer geselecteerd', hasTrack = false;
   function msg(text) { if (ui) ui.querySelector('[data-sp-status]').textContent = text; }
+  function miniInputs() {
+    if (!mini) return;
+    let configured = Boolean(clientId);
+    try { configured ||= clientPattern.test(localStorage.getItem(key) || ''); } catch {}
+    mini.hidden = !configured;
+    mini.querySelector('[data-mini-heading]').textContent = deviceId ? trackText : 'Spotify is niet verbonden';
+    mini.querySelector('[data-mini-controls]').hidden = !deviceId || !hasTrack;
+    mini.querySelectorAll('[data-mini-controls] button').forEach(button => button.disabled = pendingAction);
+    mini.querySelector('[data-mini-toggle]').textContent = playing ? 'Pauze' : 'Afspelen';
+    mini.querySelector('[data-mini-open]').textContent = deviceId ? 'Open Muziek' : 'Naar Spotify-koppeling';
+  }
+  function mountMini(root, openMusic) {
+    if (!root || root.contains(mini)) return;
+    mini = document.createElement('section');
+    mini.className = 'vmms-spotify-mini';
+    mini.setAttribute('aria-label','Spotify op het startscherm');
+    mini.innerHTML = `<div class="vmms-spotify-mini-info"><b>Spotify Premium</b><span data-mini-heading></span></div>
+      <div class="vmms-spotify-mini-controls" data-mini-controls hidden>
+        <button type="button" class="btn secondary" data-mini-prev>Vorige</button>
+        <button type="button" class="btn" data-mini-toggle>Afspelen</button>
+        <button type="button" class="btn secondary" data-mini-next>Volgende</button>
+      </div>
+      <button type="button" class="btn secondary" data-mini-open>Open Muziek</button>`;
+    mini.querySelector('[data-mini-open]').onclick = openMusic;
+    for (const kind of ['prev','toggle','next']) mini.querySelector('[data-mini-'+kind+']').onclick = () => action(kind);
+    root.replaceChildren(mini);
+    miniInputs();
+  }
   function inputs() {
+    miniInputs();
     if (!ui) return;
     ui.querySelector('[data-sp-login]').disabled = Boolean(request || tokens);
     ui.querySelector('[data-sp-id]').disabled = Boolean(request || tokens);
@@ -29,7 +59,9 @@
     player = deviceId = tokens = refreshTask = null;
     playing = pendingAction = false;
     try { old?.disconnect(); } catch {}
-    if (ui) ui.querySelector('[data-sp-track]').textContent = 'Geen nummer geselecteerd';
+    hasTrack = false;
+    trackText = 'Geen nummer geselecteerd';
+    if (ui) ui.querySelector('[data-sp-track]').textContent = trackText;
     msg(text); inputs();
   }
   async function getTokens(params, signal) {
@@ -97,8 +129,10 @@
     on('not_ready',() => { deviceId = null; inputs(); msg('Spotify is niet bereikbaar. Controleer je internetverbinding.'); });
     on('player_state_changed',state => {
       const track = state?.track_window?.current_track;
+      hasTrack = Boolean(track);
       playing = Boolean(track && !state.paused);
-      ui.querySelector('[data-sp-track]').textContent = track ? [track.name,track.artists?.map(x=>x.name).join(', ')].filter(Boolean).join(' · ') : 'Geen nummer geselecteerd';
+      trackText = track ? [track.name,track.artists?.map(x=>x.name).join(', ')].filter(Boolean).join(' · ') : 'Geen nummer geselecteerd';
+      ui.querySelector('[data-sp-track]').textContent = trackText;
       inputs();
     });
     on('account_error',() => disconnect('Spotify accepteert dit account niet als Premium-account voor de speler.'));
@@ -239,5 +273,5 @@
   function pauseForFallback() {
     if (player && deviceId && playing) player.pause().catch(() => {});
   }
-  window.VMMS_SPOTIFY = {mount,disconnect,spotifyUri,pauseForFallback};
+  window.VMMS_SPOTIFY = {mount,mountMini,disconnect,spotifyUri,pauseForFallback};
 })();
