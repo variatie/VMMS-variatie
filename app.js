@@ -1,7 +1,7 @@
 
 (() => {
 'use strict';
-const VMMS_BUILD='4.4.5-vaartijd-20261206';
+const VMMS_BUILD='4.4.6-victron-lokaal-20261206';
 const STORAGE_KEY='vmms_variatie_data_v1';
 const DRIVE_ENABLED_KEY='vmms_drive_enabled_v1';
 const DRIVE_FILE_ID_KEY='vmms_drive_file_id_v1';
@@ -19,8 +19,6 @@ const SECURITY_IDLE_MS=15*60*1000;
 const SECURITY_MAX_ATTEMPTS=5;
 const SECURITY_BLOCK_MS=30*1000;
 const THEME_KEY='vmms_theme_v1';
-const VRM_TOKEN_KEY='vmms_vrm_token_v1';
-const VRM_SITE_KEY='vmms_vrm_site_v1';
 const DRIVE_BACKUP_DATE_KEY='vmms_drive_backup_date_v1';
 const LOCAL_BACKUPS_KEY='vmms_local_backups_v1';
 const LOCAL_BACKUP_LIMIT=8;
@@ -38,7 +36,7 @@ let appInitialized=false, securityIdleTimer=null, securityAttempts=0, securityBl
 let workOrderDraftPhotos=[], inspectionDraftPhotos=[];
 let selectedWorkOrderMaintenanceIds=new Set();
 let paintWorkOrderPrefill=null;
-let currentObjectId='', prefillWorkOrderObjectId='', vrmRefreshTimer=null;
+let currentObjectId='', prefillWorkOrderObjectId='';
 
 const $=(s,r=document)=>r.querySelector(s);
 const $$=(s,r=document)=>[...r.querySelectorAll(s)];
@@ -600,6 +598,7 @@ function lockVmms(message=''){
   clearTimeout(driveSyncTimer);
   window.VMMS_PLOTTER?.unmount();
   window.VMMS_COMPACT_MUSIC?.reset();
+  window.VMMS_VICTRON_LOCAL?.stop({forget:true});
   sessionStorage.removeItem(SECURITY_SESSION_KEY);
   sessionStorage.removeItem('vmms_assistant_history_v1');
   $('#view-assistant')?.replaceChildren();
@@ -963,6 +962,7 @@ function maintenanceStats(){
 }
 function navTo(view){
   if(view!=='plotter')window.VMMS_PLOTTER?.unmount();
+  if(view!=='victron')window.VMMS_VICTRON_LOCAL?.stop();
   currentView=view;
   $$('.view').forEach(v=>v.classList.toggle('active',v.id==='view-'+view));
   $$('[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===view));
@@ -2233,17 +2233,7 @@ function openProjectDialog(id=''){
   $('#cancelDialog').onclick=closeDialog;$('#projectForm').onsubmit=e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.currentTarget).entries());d.budget=num(d.budget);d.progress=num(d.progressPct)/100;delete d.progressPct;if(id)Object.assign(p,d);else db.projects.push(d);saveData();closeDialog();renderProjects();toast('Project opgeslagen')};
 }
 
-function vrmCollect(node,path='',out=[]){if(node==null)return out;if(Array.isArray(node)){node.forEach((v,i)=>vrmCollect(v,path+'['+i+']',out));return out}if(typeof node==='object'){const desc=node.description||node.name||node.code||node.attributeName;const value=node.value??node.valueFormattedWithUnit??node.formattedValue;if(desc&&value!=null)out.push({label:String(desc),value});Object.entries(node).forEach(([k,v])=>vrmCollect(v,path+'.'+k,out));}return out}
-function findVrmMetric(fields,terms){const f=fields.find(x=>terms.every(t=>x.label.toLowerCase().includes(t)));return f?.value??'—'}
-async function loadVictronData(){
-  const token=localStorage.getItem(VRM_TOKEN_KEY)||'',site=localStorage.getItem(VRM_SITE_KEY)||'';const status=$('#vrmStatus');if(!token||!site){if(status)status.textContent='Vul eerst een VRM access token en installatie-ID in.';return}
-  if(status)status.textContent='Victron-gegevens laden…';try{const response=await fetch(`https://vrmapi.victronenergy.com/v2/installations/${encodeURIComponent(site)}/system-overview`,{headers:{'X-Authorization':'Token '+token,'Accept':'application/json'}});if(!response.ok)throw new Error('VRM API fout '+response.status);const data=await response.json();const fields=vrmCollect(data);$('#vrmSoc').textContent=findVrmMetric(fields,['soc']);$('#vrmBattery').textContent=findVrmMetric(fields,['battery','voltage']);$('#vrmPv').textContent=findVrmMetric(fields,['solar']);$('#vrmPower').textContent=findVrmMetric(fields,['power']);$('#vrmRaw').textContent=JSON.stringify(data,null,2);if(status)status.textContent='Laatst bijgewerkt '+new Date().toLocaleTimeString('nl-NL');}catch(error){if(status)status.textContent='Kon VRM niet laden: '+error.message+' Controleer token, installatie-ID en internet.'}
-}
-function renderVictron(){
-  clearInterval(vrmRefreshTimer);const configured=localStorage.getItem(VRM_TOKEN_KEY)&&localStorage.getItem(VRM_SITE_KEY);
-  $('#view-victron').innerHTML=`<div class="note"><b>Veiligheid:</b> de VRM-token wordt alleen lokaal in deze browser opgeslagen en niet naar de VMMS-database of Google Drive geschreven.</div><div class="grid kpis"><div class="card kpi info"><h3>Accu-SOC</h3><strong id="vrmSoc">—</strong></div><div class="card kpi info"><h3>Accuspanning</h3><strong id="vrmBattery">—</strong></div><div class="card kpi info"><h3>Zonne-energie</h3><strong id="vrmPv">—</strong></div><div class="card kpi info"><h3>Systeemvermogen</h3><strong id="vrmPower">—</strong></div></div><div class="grid dashboard-grid"><div class="card"><div class="section-title"><h3>VRM-koppeling</h3></div><form id="vrmForm" class="form-grid"><label>Installatie-ID<input name="site" value="${esc(localStorage.getItem(VRM_SITE_KEY)||'')}" placeholder="Nummer uit VRM-URL"></label><label>VRM access token<input name="token" type="password" placeholder="${localStorage.getItem(VRM_TOKEN_KEY)?'Token is opgeslagen':'Plak token'}"></label><div class="span-2 form-actions"><button class="btn">Opslaan en verbinden</button><button type="button" class="btn secondary" id="refreshVrm">Vernieuwen</button><button type="button" class="btn danger" id="clearVrm">Koppeling wissen</button></div></form><p id="vrmStatus" class="muted">${configured?'Koppeling ingesteld.':'Nog niet gekoppeld.'}</p></div><div class="card"><div class="section-title"><h3>Technische respons</h3></div><pre id="vrmRaw" class="vrm-raw">Nog geen gegevens geladen.</pre></div></div>`;
-  $('#vrmForm').onsubmit=e=>{e.preventDefault();const f=new FormData(e.currentTarget);if(f.get('site'))localStorage.setItem(VRM_SITE_KEY,String(f.get('site')).trim());if(f.get('token'))localStorage.setItem(VRM_TOKEN_KEY,String(f.get('token')).trim());loadVictronData()};$('#refreshVrm').onclick=loadVictronData;$('#clearVrm').onclick=()=>{localStorage.removeItem(VRM_TOKEN_KEY);localStorage.removeItem(VRM_SITE_KEY);renderVictron()};if(configured){loadVictronData();vrmRefreshTimer=setInterval(()=>{if(currentView==='victron')loadVictronData()},60000)}
-}
+function renderVictron(){window.VMMS_VICTRON_LOCAL?.mount($('#view-victron'));}
 
 function renderCosts(){
   const years=unique(db.workOrders.map(w=>String(new Date(w.date).getFullYear()))).reverse();const selected=String($('#costYear')?.value||years[0]||new Date().getFullYear());const rows=db.workOrders.filter(w=>String(new Date(w.date).getFullYear())===selected);const total=rows.reduce((a,w)=>a+workOrderCost(w),0),month=Array(12).fill(0),bySystem={},byObject={};rows.forEach(w=>{const d=new Date(w.date);month[d.getMonth()]+=workOrderCost(w);bySystem[w.system||'Overig']=(bySystem[w.system||'Overig']||0)+workOrderCost(w);byObject[w.objectName||w.objectId]=(byObject[w.objectName||w.objectId]||0)+workOrderCost(w)});const max=Math.max(1,...month);
@@ -2840,7 +2830,7 @@ $('#editDialog').addEventListener('click',e=>{if(e.target===$('#editDialog'))clo
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredPrompt=e;$('#installBtn').hidden=false});
 $('#installBtn').onclick=async()=>{if(deferredPrompt){deferredPrompt.prompt();await deferredPrompt.userChoice;deferredPrompt=null;$('#installBtn').hidden=true}};
 if('serviceWorker' in navigator && location.protocol.startsWith('http')){
-  navigator.serviceWorker.register('service-worker.js?v=4.4.5-vaartijd-20261206',{updateViaCache:'none'})
+  navigator.serviceWorker.register('service-worker.js?v=4.4.6-victron-lokaal-20261206',{updateViaCache:'none'})
     .then(registration=>registration.update())
     .catch(()=>{});
 }

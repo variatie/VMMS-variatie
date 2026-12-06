@@ -1,0 +1,29 @@
+VMMS Victron-koppeling, alleen uitlezen op dezelfde computer
+
+Lenovo (Windows)
+1. Pak de zip uit. Python 3.10 of nieuwer is vereist.
+2. Open Start-Victron.cmd. Er zijn geen beheerdersrechten nodig.
+3. Vul je numerieke installatie-ID en je VRM access token in. Het token wordt
+   tijdens het plakken niet getoond en alleen in het geheugen bewaard.
+4. Kopieer de tijdelijke koppelcode die daarna in het venster verschijnt.
+5. Open VMMS in Chrome op deze Lenovo en ga naar Victron. Plak daar uitsluitend
+   de tijdelijke koppelcode. Geef Chrome toegang tot lokaal netwerk als het
+   hierom vraagt voor variatie.github.io.
+6. Laat het terminalvenster open. Ctrl+C stopt de koppeling. Na opnieuw starten
+   krijg je een nieuwe koppelcode. De oude koppeling werkt dan niet meer.
+
+Acer (Linux Mint)
+Open een terminal in de uitgepakte map en voer uit:
+python3 vmms_victron.py
+Gebruik daarna de stappen 3 t/m 6 in Firefox.
+
+Veiligheid
+- Gebruik bij voorkeur een VRM-token van een account met alleen leesrechten.
+- Gebruik het echte VRM-token alleen in het lokale terminalvenster, niet in
+  VMMS, een chat, screenshots of een commando. Gebruik geen logopnames.
+- Het programma luistert alleen op 127.0.0.1. Open geen poorten in je router
+  of firewall. Het leest uitsluitend VRM-statistieken via HTTPS. Het wijzigt
+  geen instellingen en kan geen generator starten of stoppen.
+- Het portaal toont het laatste VRM-meetblok (15 minuten), geen realtime
+  tellers. Ontbrekende metingen verschijnen niet als nul. Motoruren zijn
+  niet aangesloten in deze versie.
