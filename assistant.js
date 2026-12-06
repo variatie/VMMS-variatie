@@ -260,7 +260,44 @@
     return `<section class="assistant-diagram"><div class="assistant-diagram-head"><h3>${esc(diagram.title)}</h3><span>Conceptschema</span></div><p>${esc(diagram.status)}</p><div class="assistant-diagram-rows">${diagram.rows.map(row => `<div class="assistant-diagram-row">${row.map((label, index) => `${index ? '<span class="assistant-diagram-arrow" aria-hidden="true">→</span>' : ''}<span class="assistant-diagram-node">${esc(label)}</span>`).join('')}</div>`).join('')}</div><p class="assistant-warning"><b>Nog controleren:</b> ${esc(diagram.unknown)}</p></section>`;
   }
 
+  function photoWorkflow(query, searchQuery) {
+    // Match the request, not the equipment words injected by fuzzy search.
+    const normalized = normalize(query);
+    const photo = /\b(?:foto(?:s|archief|galerij)?|(?:inspiratie|voor|na|tijdens|scheeps)foto(?:s)?|afbeelding(?:en)?|plaatje(?:s)?|screenshot(?:s)?)\b/;
+    const upload = /\b(?:upload\w*|geupload\w*|toevoeg\w*|invoeg\w*|import\w*|plaats(?:en|t)?|public\w*|opsla\w*|(?:neer)?zet(?:ten)?|delen|koppel\w*|voeg(?:en|t)? .*?toe)\b/;
+    const archive = /\b(?:fotoarchief|fotogalerij|foto importpakket|vmmsphotos)\b/;
+    const finding = /\b(?:waar|vind\w*|bekijk\w*|zien|open\w*|terugvind\w*)\b/;
+    const followUp = /^(?:en )?(?:(?:hoe|waar) (?:kan|kun|moet) (?:ik|je) (?:die|ze|deze|dat|dit)|(?:hoe|waar) voeg ik (?:die|ze|deze)|(?:kan|kun) (?:ik|je) (?:die|ze|deze))\b/.test(normalized);
+    const text = photo.test(normalized) || archive.test(normalized)
+      ? normalized
+      : followUp && upload.test(normalized) && photo.test(normalize(searchQuery))
+        ? normalize(searchQuery)
+        : '';
+    if (!text || (!upload.test(text) && !(archive.test(text) && finding.test(text)))) return '';
+    if (/\b(?:openba\w*|publiek\w*|public\w*|voor iedereen|over de variatie)\b/.test(text)) {
+      return '<p>Bedoel je de openbare pagina <a href="over-variatie.html" target="_blank" rel="noopener noreferrer">Over de Variatie</a>? Foto’s uit je VMMS-dossier verschijnen daar niet automatisch. Deze assistent kan zelf niets uploaden of openbaar zetten.</p><p>Kies eerst welke foto en welk bijschrift iedereen mag zien. Laat het daarna afzonderlijk op de openbare pagina plaatsen.</p>';
+    }
+    const driveTip = '<p>Is Drive nog niet verbonden? Ga naar <b>Instellingen → Verbinden met Google Drive</b>.</p>';
+    const unshared = '<p class="assistant-note">Ik kan je naar het formulier brengen, maar kies en upload de foto zelf. Dit zet de foto niet op de openbare pagina.</p>';
+    if (/\b(?:importpakket|vmmsphotos)\b/.test(text)) {
+      return '<p>Een bestaand foto-importpakket laad je via <b>Instellingen → Drive-fotoarchief → Foto-importpakket kiezen</b>. Dit is voor een <b>.vmmsphotos</b>-pakket, niet voor een losse foto.</p>'+driveTip+'<button type="button" class="btn secondary" data-assistant-open="settings">Open Instellingen</button>'+unshared;
+    }
+    if (/\b(?:werkbon(?:nen)?|werkorders?)\b/.test(text)) {
+      return '<p>Voor foto’s bij een klus: open <b>Nieuwe werkbon</b>, kies het object en voeg bestanden toe bij <b>Voorfoto’s</b>, <b>Tijdensfoto’s</b> of <b>Nafoto’s</b>. Kies daarna <b>Werkbon verwerken</b>.</p><button type="button" class="btn secondary" data-assistant-open="workorder">Open Nieuwe werkbon</button>'+unshared;
+    }
+    if (/\binspecties?\b/.test(text)) {
+      return '<p>Voor een foto bij een inspectie: open <b>Inspecties</b> en voeg de foto toe aan de inspectie. Bij een bestaande inspectie kun je met <b>Nafoto toevoegen</b> ook het resultaat vastleggen. VMMS rondt die inspectie daarmee af.</p><button type="button" class="btn secondary" data-assistant-open="inspections">Open Inspecties</button>'+unshared;
+    }
+    if (!upload.test(text)) {
+      return '<p>Open <b>Fotoarchief</b> om de huidige of historische foto’s te bekijken. Klik op een foto voor een grotere weergave.</p><button type="button" class="btn secondary" data-assistant-open="photos">Open Fotoarchief</button>';
+    }
+    const note = archive.test(text) ? '<p>Onder <b>Fotoarchief</b> bekijk je bestaande scheepsfoto’s. Daar is geen knop om een losse foto toe te voegen.</p>' : '';
+    return note+'<p>Voor een losse foto in VMMS: ga naar <b>Inspiratie → Foto toevoegen</b>. Kies je foto, vul een titel in en klik op <b>Upload naar Drive</b>. Gaat het om bewijs bij een klus? Voeg de foto dan liever toe via <b>Nieuwe werkbon</b>.</p>'+driveTip+'<button type="button" class="btn secondary" data-assistant-open="inspiration">Open Inspiratie</button> <button type="button" class="btn secondary" data-assistant-open="workorder">Open Nieuwe werkbon</button>'+unshared;
+  }
+
   function answer(query, searchQuery = query) {
+    const workflow = photoWorkflow(query,searchQuery);
+    if (workflow) return workflow;
     const db = getDb();
     const corpus = buildCorpus(db);
     const normalized = normalize(query);
@@ -291,7 +328,7 @@
   }
 
   function messagesHtml(history) {
-    if (!history.length) return `<div class="assistant-welcome"><span>✦</span><div><h3>Waarmee kan ik helpen?</h3><p>Ik zoek in het handboek, objecten, onderhoud, werkbonnen, inspecties, documenten, schema's en de laatst gesynchroniseerde VMMS-data.</p></div></div>`;
+    if (!history.length) return `<div class="assistant-welcome"><span>✦</span><div><h3>Waarmee kan Jarvis helpen?</h3><p>Ik zoek in het handboek, objecten, onderhoud, werkbonnen, inspecties, documenten, schema's en de laatst gesynchroniseerde VMMS-data.</p></div></div>`;
     return history.map(item => `<div class="assistant-message ${item.role}"><div class="assistant-avatar">${item.role === 'user' ? 'Jij' : '✦'}</div><div class="assistant-bubble">${item.role === 'user' ? `<p>${esc(item.content)}</p>` : item.content}</div></div>`).join('');
   }
 
@@ -302,24 +339,31 @@
     const db = getDb();
     const history = loadHistory();
     root.innerHTML = `<div class="assistant-shell">
-      <div class="assistant-header"><div><span class="assistant-kicker">VMMS Assistent</span><h2>Vraag het aan je scheepsdossier</h2><p>Antwoorden blijven op dit apparaat en tonen hun VMMS-bronnen.</p></div><div class="assistant-status"><span></span>${localStorage.getItem(DRIVE_LAST_SYNC_KEY) ? 'Drive eerder gesynchroniseerd' : 'Lokale VMMS-data'}</div></div>
-      <div class="assistant-suggestions">
+      <div class="assistant-header"><div><span class="assistant-kicker">Assistent voor de Variatie</span><h2>Jarvis</h2><p>Zoek in je scheepsdossier of open direct waar je moet zijn. Jarvis uploadt en publiceert niets uit zichzelf.</p></div><div class="assistant-status"><span></span>${localStorage.getItem(DRIVE_LAST_SYNC_KEY) ? 'Drive eerder gesynchroniseerd' : 'Lokale VMMS-data'}</div></div>
+      <nav class="assistant-suggestions" aria-label="Jarvis snelkoppelingen">
+        <button type="button" data-assistant-open="inspiration" data-assistant-photo-form>Open foto toevoegen</button>
+        <button type="button" data-assistant-open="maintenance">Open onderhoud</button>
+        <button type="button" data-assistant-open="plotter">Open varen</button>
+        <button type="button" data-assistant-open="logbook">Open logboek</button>
+      </nav>
+      <div class="assistant-suggestions" aria-label="Vragen aan Jarvis">
         <button type="button" data-assistant-question="Welk onderhoud is achterstallig?">Achterstallig onderhoud</button>
         <button type="button" data-assistant-question="Toon de laatste werkbon van de generator">Laatste generatorwerkbon</button>
         <button type="button" data-assistant-question="Wat zegt het handboek over stroomuitval?">Stroomuitval</button>
         <button type="button" data-assistant-question="Toon het schema van 24 V en 230 V">24 V en 230 V</button>
         <button type="button" data-assistant-question="Hoe loopt het vuilwater van douche, wc en keuken?">Water en vuilwater</button>
+        <button type="button" data-assistant-question="Hoe kan ik een foto toevoegen aan VMMS?">Foto toevoegen</button>
         <button type="button" data-assistant-question="Welke context en Drive-data gebruik je?">Gebruikte bronnen</button>
       </div>
       <div id="assistantMessages" class="assistant-messages" aria-live="polite">${messagesHtml(history)}</div>
-      <form id="assistantForm" class="assistant-form"><label class="sr-only" for="assistantInput">Vraag aan VMMS Assistent</label><textarea id="assistantInput" rows="2" placeholder="Bijvoorbeeld: wat moet ik controleren als de generator draait maar niet laadt?" required></textarea><button type="submit">Vraag</button></form>
+      <form id="assistantForm" class="assistant-form"><label class="sr-only" for="assistantInput">Vraag aan Jarvis</label><textarea id="assistantInput" rows="2" placeholder="Bijvoorbeeld: hoe voeg ik een foto toe?" required></textarea><button type="submit">Vraag</button></form>
       <details class="assistant-import"><summary>Documenttekst toevoegen aan mijn scheepsdossier</summary><p>Exporteer een Google Drive-document als .txt of .md, of plak de tekst. Alleen door jou gekozen tekst wordt opgeslagen in de VMMS-database en via de bestaande Drive-sync meegenomen. Gebruik dit niet voor vertrouwelijke documenten zolang de browseropslag niet extra is beveiligd.</p><form id="assistantImportForm"><label>Titel<input name="title" maxlength="160" placeholder="Bijvoorbeeld: handleiding Sola 15"></label><label>Tekstbestand (.txt of .md)<input name="file" type="file" accept=".txt,.md,text/plain,text/markdown"></label><label>Of plak documenttekst<textarea name="text" rows="4" maxlength="80000"></textarea></label><button type="submit">Tekst toevoegen</button><span id="assistantImportStatus" role="status"></span></form><h4>Toegevoegde teksten</h4><div class="assistant-import-list">${asArray(db.assistantDocuments).map(item => `<div><span>${esc(item.title)} <small>${esc(item.id)}</small></span><button type="button" data-assistant-remove="${esc(item.id)}">Verwijderen</button></div>`).join('') || '<p>Nog geen documenttekst toegevoegd.</p>'}</div></details>
       <div class="assistant-footer"><span>Lokale zoekfunctie, geen externe AI · pincode is alleen een schermslot</span><button type="button" id="assistantClear">Gesprek wissen</button></div>
     </div>`;
     if (importOpen) root.querySelector('.assistant-import').open = true;
     bind(root);
     requestAnimationFrame(() => { const messages = root.querySelector('#assistantMessages'); if (messages) messages.scrollTop = messages.scrollHeight; });
-    document.querySelector('#pageTitle').textContent = 'Assistent';
+    document.querySelector('#pageTitle').textContent = 'Jarvis';
     root.dataset.ready = '1';
     root.dataset.counts = `${asArray(db.objects).length}-${asArray(db.maintenance).length}`;
   }
@@ -350,7 +394,11 @@
       ask(input?.value);
     });
     root.querySelectorAll('[data-assistant-question]').forEach(button => button.addEventListener('click', () => ask(button.dataset.assistantQuestion)));
-    root.querySelectorAll('[data-assistant-open]').forEach(button => button.addEventListener('click', () => openView(button.dataset.assistantOpen)));
+    root.querySelectorAll('[data-assistant-open]').forEach(button => button.addEventListener('click', () => {
+      openView(button.dataset.assistantOpen);
+      // Only open the form; file selection and upload still require the user.
+      if (button.hasAttribute('data-assistant-photo-form')) document.querySelector('#addInspirationPhoto')?.click();
+    }));
     root.querySelectorAll('[data-assistant-source]').forEach(button => button.addEventListener('click', () => {
       const source = findSource(button.dataset.assistantSource);
       if (source) window.VMMS_ASSISTANT_BRIDGE?.openSource({view:source.view,id:source.id,title:source.title});
@@ -390,7 +438,6 @@
   function init() {
     window.VMMS_ASSISTANT_REFRESH = render;
     document.querySelector('#assistantQuickButton')?.addEventListener('click', () => openView('assistant'));
-    document.querySelectorAll('[data-view="assistant"]').forEach(button => button.addEventListener('click', () => setTimeout(render, 0)));
     if (document.querySelector('#view-assistant.active')) render();
   }
 
